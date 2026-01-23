@@ -1,11 +1,5 @@
-# --------------------------------------------------------
-# Stable-Diffusion-Torch
-# Based on Stable-Diffusion (https://github.com/CompVis/stable-diffusion)
-# Removed Pytorch-lightning by Zigang Geng (zigang@mail.ustc.edu.cn)
-# --------------------------------------------------------
-
 import torch
-import torch.nn as nn
+import pytorch_lightning as pl
 import torch.nn.functional as F
 from contextlib import contextmanager
 
@@ -17,7 +11,7 @@ from ldm.modules.distributions.distributions import DiagonalGaussianDistribution
 from ldm.util import instantiate_from_config
 
 
-class VQModel(nn.Module):
+class VQModel(pl.LightningModule):
     def __init__(self,
                  ddconfig,
                  lossconfig,
@@ -194,8 +188,8 @@ class VQModel(nn.Module):
                    prog_bar=True, logger=True, on_step=False, on_epoch=True, sync_dist=True)
         self.log(f"val{suffix}/aeloss", aeloss,
                    prog_bar=True, logger=True, on_step=False, on_epoch=True, sync_dist=True)
-        # if version.parse(pl.__version__) >= version.parse('1.4.0'):
-        #     del log_dict_ae[f"val{suffix}/rec_loss"]
+        if version.parse(pl.__version__) >= version.parse('1.4.0'):
+            del log_dict_ae[f"val{suffix}/rec_loss"]
         self.log_dict(log_dict_ae)
         self.log_dict(log_dict_disc)
         return self.log_dict
@@ -239,7 +233,7 @@ class VQModel(nn.Module):
     def log_images(self, batch, only_inputs=False, plot_ema=False, **kwargs):
         log = dict()
         x = self.get_input(batch, self.image_key)
-        x = x.to(batch.device)
+        x = x.to(self.device)
         if only_inputs:
             log["inputs"] = x
             return log
@@ -288,7 +282,7 @@ class VQModelInterface(VQModel):
         return dec
 
 
-class AutoencoderKL(nn.Module):
+class AutoencoderKL(pl.LightningModule):
     def __init__(self,
                  ddconfig,
                  lossconfig,
@@ -334,7 +328,7 @@ class AutoencoderKL(nn.Module):
         return posterior
 
     def decode(self, z):
-        z = self.post_quant_conv(z.type(self.post_quant_conv.weight.dtype))
+        z = self.post_quant_conv(z)
         dec = self.decoder(z)
         return dec
 
@@ -407,7 +401,7 @@ class AutoencoderKL(nn.Module):
     def log_images(self, batch, only_inputs=False, **kwargs):
         log = dict()
         x = self.get_input(batch, self.image_key)
-        x = x.to(batch.device)
+        x = x.to(self.device)
         if not only_inputs:
             xrec, posterior = self(x)
             if x.shape[1] > 3:

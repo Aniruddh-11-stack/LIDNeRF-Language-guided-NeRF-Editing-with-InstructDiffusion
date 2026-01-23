@@ -14,7 +14,6 @@ import torch
 import torch.nn as nn
 import numpy as np
 from einops import repeat
-import deepspeed
 
 from ldm.util import instantiate_from_config
 
@@ -113,29 +112,12 @@ def checkpoint(func, inputs, params, flag):
     if flag:
         args = tuple(inputs) + tuple(params)
         return CheckpointFunction.apply(func, len(inputs), *args)
-        # return torch.utils.checkpoint.checkpoint(func, *inputs)
-        # return deepspeed.checkpointing.checkpoint(func, *inputs)
     else:
         return func(*inputs)
 
 
-# def checkpoint(func, inputs, flag):
-#     """
-#     Evaluate a function without caching intermediate activations, allowing for
-#     reduced memory at the expense of extra compute in the backward pass.
-#     :param func: the function to evaluate.
-#     :param inputs: the argument sequence to pass to `func`.
-#     :param flag: if False, disable gradient checkpointing.
-#     """
-#     if flag:
-#         return torch.utils.checkpoint(self._forward, *inputs)
-#     else:
-#         return func(*inputs)
-
-
 class CheckpointFunction(torch.autograd.Function):
     @staticmethod
-    @torch.cuda.amp.custom_fwd(cast_inputs=torch.float32) # add this
     def forward(ctx, run_function, length, *args):
         ctx.run_function = run_function
         ctx.input_tensors = list(args[:length])
@@ -146,7 +128,6 @@ class CheckpointFunction(torch.autograd.Function):
         return output_tensors
 
     @staticmethod
-    @torch.cuda.amp.custom_bwd # add this
     def backward(ctx, *output_grads):
         ctx.input_tensors = [x.detach().requires_grad_(True) for x in ctx.input_tensors]
         with torch.enable_grad():
@@ -232,7 +213,7 @@ class SiLU(nn.Module):
 
 class GroupNorm32(nn.GroupNorm):
     def forward(self, x):
-        return super().forward(x.type(self.weight.dtype))
+        return super().forward(x.float()).type(x.dtype)
 
 def conv_nd(dims, *args, **kwargs):
     """

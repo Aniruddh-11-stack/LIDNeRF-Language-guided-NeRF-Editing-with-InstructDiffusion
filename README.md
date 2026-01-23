@@ -1,14 +1,63 @@
-The project detailed in the document involves developing a method for editing Neural Radiance Fields (NeRF) scenes using textual prompts. The approach integrates recent advancements in 2D image editing and 3D scene manipulation. Here is a synopsis of the project:
+# LIDNeRF: Language-guided NeRF Editing with InstructDiffusion
 
-### Project Synopsis
-The primary goal of the project is to develop a system that allows for the editing of NeRF scenes based on natural language instructions. This system builds on the strengths of diffusion models and advanced segmentation techniques to achieve localized and precise modifications in 3D scenes. The methodology includes:
+This repository contains the implementation for editing Neural Radiance Fields (NeRF) using textual prompts. It integrates InstructDiffusion and Lang-SAM to allow for precise, language-guided editing of 3D NeRF scenes.
 
-1. **InstructDiffusion Model**: A diffusion model that translates textual prompts into pixel-level predictions. This model is used to edit 2D images which are then integrated into NeRF scenes, allowing for fine-grained control over image modifications and ensuring the edits align closely with user intentions.
+![Banner](generated_outputs/result1.jpg)
 
-2. **Language Segment Anything Model (Lang-SAM)**: This model is employed to address challenges in segmenting specific regions within an image for editing. By using text prompts to guide instance segmentation, Lang-SAM generates masks for precise object detection and modification within the scene.
+## 🌟 Features
+- **Language-Guided Editing**: Edit 3D scenes using natural language prompts.
+- **Cross-Platform**: optimized for both **NVIDIA GPUs (CUDA)** and **Apple Silicon (Mac M1/M2/M3)**.
+- **Efficient**: Leverages Nerfacto for high-quality scene synthesis.
 
-3. **Integration of Models**: The system first applies the InstructDiffusion model for initial image editing and then refines the edits using Lang-SAM to ensure only the desired regions are modified. This iterative refinement process helps maintain the consistency and realism of the NeRF scene while allowing for targeted edits.
+## 🤝 How to Fork & Contribute
+1.  **Fork the Repo**: Click the "Fork" button at the top-right of this page to create your own copy.
+2.  **Clone your Fork**:
+    ```bash
+    git clone https://github.com/YOUR_USERNAME/LIDNeRF.git
+    cd LIDNeRF
+    ```
+3.  **Create a Branch**: `git checkout -b my-new-feature`
+4.  **Commit & Push**: Submit a Pull Request!
 
-4. **Efficiency and Generalization**: The proposed method leverages the efficiency of the Nerfacto model for synthesizing high-quality 3D scenes from input images and camera poses. The overall approach ensures superior generalization capabilities across various vision tasks, making it versatile for diverse applications like segmentation, keypoint detection, and restoration.
+## 🚀 Installation & Usage
 
-The project aims to provide a user-friendly and interactive interface for 3D scene editing, significantly advancing the field by bridging the gap between human intent and computer vision outputs through natural language instructions.
+### 🍎 Option A: For Mac Users (Apple Silicon)
+The code has been patched to automatically detect `MPS` (Metal Performance Shaders) acceleration.
+
+1.  **Install Dependencies**:
+    ```bash
+    pip3 install -r requirements.txt
+    ```
+2.  **Run**:
+    ```bash
+    python3 main.py --base configs/your_config.yaml --train True --name test_run
+    ```
+    *Note: Performance will be slower than dedicated NVIDIA GPUs, but fully functional.*
+
+### 🪟 Option B: For Windows/Linux Users (NVIDIA GPU)
+For maximum performance using CUDA.
+
+1.  **Install Dependencies**:
+    ```bash
+    pip install -r requirements.txt
+    ```
+2.  **Install DeepSpeed (Optional but Recommended)**:
+    Required for faster training on NVIDIA cards.
+    ```bash
+    pip install deepspeed
+    ```
+3.  **Run**:
+    The script will automatically detect your CUDA device.
+    ```bash
+    python main.py --base configs/your_config.yaml --train True --name test_run
+    ```
+
+## 📂 Project Structure
+- `main.py`: **Smart Entry Point** (Auto-detects CUDA vs MPS).
+- `edit_app.py`: Interactive editing application.
+- `generated_outputs/`: Store for all generated results (clean workspace).
+- `ldm/`: Core Latent Diffusion Models package.
+- `configs/`: Configuration files.
+
+## 🧹 Notes on Cleanup
+This repository has been reorganized to keep the root directory clean. All intermediate outputs (images, masks) are now directed to `generated_outputs/`.

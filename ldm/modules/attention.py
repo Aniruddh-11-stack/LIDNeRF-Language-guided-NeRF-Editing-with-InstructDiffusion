@@ -76,11 +76,8 @@ def zero_module(module):
     return module
 
 
-def Normalize(in_channels, default_eps):
-    if default_eps:
-        return torch.nn.GroupNorm(num_groups=32, num_channels=in_channels, affine=True)
-    else:
-        return torch.nn.GroupNorm(num_groups=32, num_channels=in_channels, eps=1e-6, affine=True)
+def Normalize(in_channels):
+    return torch.nn.GroupNorm(num_groups=32, num_channels=in_channels, eps=1e-6, affine=True)
 
 
 class LinearAttention(nn.Module):
@@ -95,8 +92,7 @@ class LinearAttention(nn.Module):
         b, c, h, w = x.shape
         qkv = self.to_qkv(x)
         q, k, v = rearrange(qkv, 'b (qkv heads c) h w -> qkv b heads c (h w)', heads = self.heads, qkv=3)
-        k = torch.softmax(k.float(), dim=-1).type(k.dtype)
-        # k = k.softmax(dim=-1) 
+        k = k.softmax(dim=-1) 
         context = torch.einsum('bhdn,bhen->bhde', k, v)
         out = torch.einsum('bhde,bhdn->bhen', context, q)
         out = rearrange(out, 'b heads c (h w) -> b (heads c) h w', heads=self.heads, h=h, w=w)
@@ -144,8 +140,7 @@ class SpatialSelfAttention(nn.Module):
         w_ = torch.einsum('bij,bjk->bik', q, k)
 
         w_ = w_ * (int(c)**(-0.5))
-        w_ = torch.softmax(w_.float(), dim=2).type(w_.dtype)
-        # w_ = torch.nn.functional.softmax(w_, dim=2)
+        w_ = torch.nn.functional.softmax(w_, dim=2)
 
         # attend to values
         v = rearrange(v, 'b c h w -> b c (h w)')
@@ -205,56 +200,20 @@ class CrossAttention(nn.Module):
             sim.masked_fill_(~mask, max_neg_value)
 
         # attention, what we cannot get enough of
-        # attn = sim.softmax(dim=-1)
-        attn = torch.softmax(sim.float(), dim=-1).type(sim.dtype)
+        attn = sim.softmax(dim=-1)
 
         out = einsum('b i j, b j d -> b i d', attn, v)
         out = rearrange(out, '(b h) n d -> b n (h d)', h=h)
         return self.to_out(out)
 
 
-# class BasicTransformerBlock(nn.Module):
-#     def __init__(self, dim, n_heads, d_head, dropout=0., context_dim=None, gated_ff=True, checkpoint=True):
-#         super().__init__()
-#         self.attn1 = CrossAttention(query_dim=dim, heads=n_heads, dim_head=d_head, dropout=dropout)  # is a self-attention
-#         self.ff = FeedForward(dim, dropout=dropout, glu=gated_ff)
-#         self.attn2 = CrossAttention(query_dim=dim, context_dim=context_dim,
-#                                     heads=n_heads, dim_head=d_head, dropout=dropout)  # is self-attn if context is none
-#         self.norm1 = nn.LayerNorm(dim)
-#         self.norm2 = nn.LayerNorm(dim)
-#         self.norm3 = nn.LayerNorm(dim)
-#         self.checkpoint = checkpoint
-
-#     def forward(self, x, context=None):
-#         # return checkpoint(self._forward, (x, context), self.checkpoint)
-#         return checkpoint(self._forward, (x, context), self.parameters(), self.checkpoint)
-
-#     def _forward(self, x, context=None):
-#         x = x.type(self.norm1.weight.dtype)
-#         if context is not None:
-#             context = context.type(self.norm1.weight.dtype)
-#         x = self.attn1(self.norm1(x)) + x
-#         x = self.attn2(self.norm2(x), context=context) + x
-#         x = self.ff(self.norm3(x)) + x
-#         return x
-
-
 class BasicTransformerBlock(nn.Module):
-    ATTENTION_MODES = {
-        "softmax": CrossAttention,  # vanilla attention
-    }
-    def __init__(self, dim, n_heads, d_head, dropout=0., context_dim=None, gated_ff=True, checkpoint=True,
-                 disable_self_attn=False):
+    def __init__(self, dim, n_heads, d_head, dropout=0., context_dim=None, gated_ff=True, checkpoint=True):
         super().__init__()
-        attn_mode = "softmax"
-        assert attn_mode in self.ATTENTION_MODES
-        attn_cls = self.ATTENTION_MODES[attn_mode]
-        self.disable_self_attn = disable_self_attn
-        self.attn1 = attn_cls(query_dim=dim, heads=n_heads, dim_head=d_head, dropout=dropout,
-                              context_dim=context_dim if self.disable_self_attn else None)  # is a self-attention if not self.disable_self_attn
+        self.attn1 = CrossAttention(query_dim=dim, heads=n_heads, dim_head=d_head, dropout=dropout)  # is a self-attention
         self.ff = FeedForward(dim, dropout=dropout, glu=gated_ff)
-        self.attn2 = attn_cls(query_dim=dim, context_dim=context_dim,
-                              heads=n_heads, dim_head=d_head, dropout=dropout)  # is self-attn if context is none
+        self.attn2 = CrossAttention(query_dim=dim, context_dim=context_dim,
+                                    heads=n_heads, dim_head=d_head, dropout=dropout)  # is self-attn if context is none
         self.norm1 = nn.LayerNorm(dim)
         self.norm2 = nn.LayerNorm(dim)
         self.norm3 = nn.LayerNorm(dim)
@@ -264,68 +223,11 @@ class BasicTransformerBlock(nn.Module):
         return checkpoint(self._forward, (x, context), self.parameters(), self.checkpoint)
 
     def _forward(self, x, context=None):
-        x = x.type(self.norm1.weight.dtype)
-        if context is not None:
-            context = context.type(self.norm1.weight.dtype)
         x = self.attn1(self.norm1(x)) + x
         x = self.attn2(self.norm2(x), context=context) + x
         x = self.ff(self.norm3(x)) + x
         return x
-        # x = self.attn1(self.norm1(x), context=context if self.disable_self_attn else None) + x
-        # x = self.attn2(self.norm2(x), context=context) + x
-        # x = self.ff(self.norm3(x)) + x
-        # return x
 
-
-# class SpatialTransformer(nn.Module):
-#     """
-#     Transformer block for image-like data.
-#     First, project the input (aka embedding)
-#     and reshape to b, t, d.
-#     Then apply standard transformer action.
-#     Finally, reshape to image
-#     """
-#     def __init__(self, in_channels, n_heads, d_head, default_eps, force_type_convert, 
-#                  depth=1, dropout=0., context_dim=None):
-#         super().__init__()
-#         self.in_channels = in_channels
-#         inner_dim = n_heads * d_head
-#         self.force_type_convert = force_type_convert
-#         self.norm = Normalize(in_channels, default_eps)
-
-#         self.proj_in = nn.Conv2d(in_channels,
-#                                  inner_dim,
-#                                  kernel_size=1,
-#                                  stride=1,
-#                                  padding=0)
-
-#         self.transformer_blocks = nn.ModuleList(
-#             [BasicTransformerBlock(inner_dim, n_heads, d_head, dropout=dropout, context_dim=context_dim)
-#                 for d in range(depth)]
-#         )
-
-#         self.proj_out = zero_module(nn.Conv2d(inner_dim,
-#                                               in_channels,
-#                                               kernel_size=1,
-#                                               stride=1,
-#                                               padding=0))
-
-#     def forward(self, x, context=None):
-#         # note: if no context is given, cross-attention defaults to self-attention
-#         b, c, h, w = x.shape
-#         x_in = x
-#         if self.force_type_convert:
-#             x = self.norm.float()(x.float())
-#             x = x.half()
-#         else:
-#             x = self.norm(x)
-#         x = self.proj_in(x)
-#         x = rearrange(x, 'b c h w -> b (h w) c')
-#         for block in self.transformer_blocks:
-#             x = block(x, context=context)
-#         x = rearrange(x, 'b (h w) c -> b c h w', h=h, w=w)
-#         x = self.proj_out(x)
-#         return x + x_in
 
 class SpatialTransformer(nn.Module):
     """
@@ -334,64 +236,40 @@ class SpatialTransformer(nn.Module):
     and reshape to b, t, d.
     Then apply standard transformer action.
     Finally, reshape to image
-    NEW: use_linear for more efficiency instead of the 1x1 convs
     """
-    def __init__(self, in_channels, n_heads, d_head, default_eps, force_type_convert,
-                 depth=1, dropout=0., context_dim=None,
-                 disable_self_attn=False, use_linear=False,
-                 use_checkpoint=True):
+    def __init__(self, in_channels, n_heads, d_head,
+                 depth=1, dropout=0., context_dim=None):
         super().__init__()
-        if exists(context_dim) and not isinstance(context_dim, list):
-            context_dim = [context_dim]
         self.in_channels = in_channels
         inner_dim = n_heads * d_head
-        self.force_type_convert = force_type_convert
-        self.norm = Normalize(in_channels, default_eps)
-        if not use_linear:
-            self.proj_in = nn.Conv2d(in_channels,
-                                     inner_dim,
-                                     kernel_size=1,
-                                     stride=1,
-                                     padding=0)
-        else:
-            self.proj_in = nn.Linear(in_channels, inner_dim)
+        self.norm = Normalize(in_channels)
+
+        self.proj_in = nn.Conv2d(in_channels,
+                                 inner_dim,
+                                 kernel_size=1,
+                                 stride=1,
+                                 padding=0)
 
         self.transformer_blocks = nn.ModuleList(
-            [BasicTransformerBlock(inner_dim, n_heads, d_head, dropout=dropout, context_dim=context_dim[d],
-                                   disable_self_attn=disable_self_attn, checkpoint=use_checkpoint)
+            [BasicTransformerBlock(inner_dim, n_heads, d_head, dropout=dropout, context_dim=context_dim)
                 for d in range(depth)]
         )
-        if not use_linear:
-            self.proj_out = zero_module(nn.Conv2d(inner_dim,
-                                                  in_channels,
-                                                  kernel_size=1,
-                                                  stride=1,
-                                                  padding=0))
-        else:
-            self.proj_out = zero_module(nn.Linear(in_channels, inner_dim))
-        self.use_linear = use_linear
+
+        self.proj_out = zero_module(nn.Conv2d(inner_dim,
+                                              in_channels,
+                                              kernel_size=1,
+                                              stride=1,
+                                              padding=0))
 
     def forward(self, x, context=None):
         # note: if no context is given, cross-attention defaults to self-attention
-        if not isinstance(context, list):
-            context = [context]
         b, c, h, w = x.shape
         x_in = x
-        if self.force_type_convert:
-            x = self.norm.float()(x.float())
-            x = x.half()
-        else:
-            x = self.norm(x)
-        if not self.use_linear:
-            x = self.proj_in(x)
-        x = rearrange(x, 'b c h w -> b (h w) c').contiguous()
-        if self.use_linear:
-            x = self.proj_in(x)
-        for i, block in enumerate(self.transformer_blocks):
-            x = block(x, context=context[i])
-        if self.use_linear:
-            x = self.proj_out(x)
-        x = rearrange(x, 'b (h w) c -> b c h w', h=h, w=w).contiguous()
-        if not self.use_linear:
-            x = self.proj_out(x)
+        x = self.norm(x)
+        x = self.proj_in(x)
+        x = rearrange(x, 'b c h w -> b (h w) c')
+        for block in self.transformer_blocks:
+            x = block(x, context=context)
+        x = rearrange(x, 'b (h w) c -> b c h w', h=h, w=w)
+        x = self.proj_out(x)
         return x + x_in

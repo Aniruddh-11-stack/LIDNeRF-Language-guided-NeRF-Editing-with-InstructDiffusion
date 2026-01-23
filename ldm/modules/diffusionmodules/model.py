@@ -1,6 +1,4 @@
 # pytorch_diffusion + derived encoder decoder
-# Removed Pytorch-lightning by Zigang Geng (zigang@mail.ustc.edu.cn)
-
 import math
 import torch
 import torch.nn as nn
@@ -37,11 +35,8 @@ def nonlinearity(x):
     return x*torch.sigmoid(x)
 
 
-def Normalize(in_channels, default_eps, num_groups=32):
-    if default_eps:
-        return torch.nn.GroupNorm(num_groups=num_groups, num_channels=in_channels, affine=True)
-    else:
-        return torch.nn.GroupNorm(num_groups=num_groups, num_channels=in_channels, eps=1e-6, affine=True)
+def Normalize(in_channels, num_groups=32):
+    return torch.nn.GroupNorm(num_groups=num_groups, num_channels=in_channels, eps=1e-6, affine=True)
 
 
 class Upsample(nn.Module):
@@ -85,16 +80,15 @@ class Downsample(nn.Module):
 
 
 class ResnetBlock(nn.Module):
-    def __init__(self, *, in_channels, default_eps, force_type_convert, out_channels=None, conv_shortcut=False,
+    def __init__(self, *, in_channels, out_channels=None, conv_shortcut=False,
                  dropout, temb_channels=512):
         super().__init__()
         self.in_channels = in_channels
         out_channels = in_channels if out_channels is None else out_channels
         self.out_channels = out_channels
         self.use_conv_shortcut = conv_shortcut
-        self.force_type_convert = force_type_convert
 
-        self.norm1 = Normalize(in_channels, default_eps)
+        self.norm1 = Normalize(in_channels)
         self.conv1 = torch.nn.Conv2d(in_channels,
                                      out_channels,
                                      kernel_size=3,
@@ -103,7 +97,7 @@ class ResnetBlock(nn.Module):
         if temb_channels > 0:
             self.temb_proj = torch.nn.Linear(temb_channels,
                                              out_channels)
-        self.norm2 = Normalize(out_channels, default_eps)
+        self.norm2 = Normalize(out_channels)
         self.dropout = torch.nn.Dropout(dropout)
         self.conv2 = torch.nn.Conv2d(out_channels,
                                      out_channels,
@@ -126,22 +120,14 @@ class ResnetBlock(nn.Module):
 
     def forward(self, x, temb):
         h = x
-        if self.force_type_convert:
-            h = self.norm1.float()(h.float())
-            h = h.half()
-        else:
-            h = self.norm1(h)
+        h = self.norm1(h)
         h = nonlinearity(h)
         h = self.conv1(h)
 
         if temb is not None:
             h = h + self.temb_proj(nonlinearity(temb))[:,:,None,None]
 
-        if self.force_type_convert:
-            h = self.norm2.float()(h.float())
-            h = h.half()
-        else:
-            h = self.norm2(h)
+        h = self.norm2(h)
         h = nonlinearity(h)
         h = self.dropout(h)
         h = self.conv2(h)
@@ -162,11 +148,11 @@ class LinAttnBlock(LinearAttention):
 
 
 class AttnBlock(nn.Module):
-    def __init__(self, in_channels, default_eps, force_type_convert):
+    def __init__(self, in_channels):
         super().__init__()
         self.in_channels = in_channels
-        self.force_type_convert = force_type_convert
-        self.norm = Normalize(in_channels, default_eps)
+
+        self.norm = Normalize(in_channels)
         self.q = torch.nn.Conv2d(in_channels,
                                  in_channels,
                                  kernel_size=1,
@@ -191,11 +177,7 @@ class AttnBlock(nn.Module):
 
     def forward(self, x):
         h_ = x
-        if self.force_type_convert:
-            h_ = self.norm.float()(h_.float())
-            h_ = h_.half()
-        else:
-            h_ = self.norm(h_)
+        h_ = self.norm(h_)
         q = self.q(h_)
         k = self.k(h_)
         v = self.v(h_)
@@ -220,11 +202,11 @@ class AttnBlock(nn.Module):
         return x+h_
 
 
-def make_attn(in_channels, default_eps, force_type_convert, attn_type="vanilla"):
+def make_attn(in_channels, attn_type="vanilla"):
     assert attn_type in ["vanilla", "linear", "none"], f'attn_type {attn_type} unknown'
     print(f"making attention of type '{attn_type}' with {in_channels} in_channels")
     if attn_type == "vanilla":
-        return AttnBlock(in_channels, default_eps, force_type_convert)
+        return AttnBlock(in_channels)
     elif attn_type == "none":
         return nn.Identity(in_channels)
     else:
@@ -347,7 +329,7 @@ class Model(nn.Module):
             temb = None
 
         # downsampling
-        hs = [self.conv_in(x.type(self.conv_in.weight.dtype))]
+        hs = [self.conv_in(x)]
         for i_level in range(self.num_resolutions):
             for i_block in range(self.num_res_blocks):
                 h = self.down[i_level].block[i_block](hs[-1], temb)
@@ -385,7 +367,7 @@ class Model(nn.Module):
 
 class Encoder(nn.Module):
     def __init__(self, *, ch, out_ch, ch_mult=(1,2,4,8), num_res_blocks,
-                 attn_resolutions, default_eps=False, force_type_convert=False, dropout=0.0, resamp_with_conv=True, in_channels,
+                 attn_resolutions, dropout=0.0, resamp_with_conv=True, in_channels,
                  resolution, z_channels, double_z=True, use_linear_attn=False, attn_type="vanilla",
                  **ignore_kwargs):
         super().__init__()
@@ -416,13 +398,11 @@ class Encoder(nn.Module):
             for i_block in range(self.num_res_blocks):
                 block.append(ResnetBlock(in_channels=block_in,
                                          out_channels=block_out,
-                                         default_eps=default_eps,
-                                         force_type_convert=force_type_convert,
                                          temb_channels=self.temb_ch,
                                          dropout=dropout))
                 block_in = block_out
                 if curr_res in attn_resolutions:
-                    attn.append(make_attn(block_in, default_eps, force_type_convert, attn_type=attn_type))
+                    attn.append(make_attn(block_in, attn_type=attn_type))
             down = nn.Module()
             down.block = block
             down.attn = attn
@@ -435,21 +415,16 @@ class Encoder(nn.Module):
         self.mid = nn.Module()
         self.mid.block_1 = ResnetBlock(in_channels=block_in,
                                        out_channels=block_in,
-                                       default_eps=default_eps,
-                                       force_type_convert=force_type_convert,
                                        temb_channels=self.temb_ch,
                                        dropout=dropout)
-        self.mid.attn_1 = make_attn(block_in, default_eps, force_type_convert=force_type_convert, attn_type=attn_type)
+        self.mid.attn_1 = make_attn(block_in, attn_type=attn_type)
         self.mid.block_2 = ResnetBlock(in_channels=block_in,
                                        out_channels=block_in,
-                                       default_eps=default_eps,
-                                       force_type_convert=force_type_convert,
                                        temb_channels=self.temb_ch,
                                        dropout=dropout)
 
         # end
-        self.force_type_convert = force_type_convert
-        self.norm_out = Normalize(block_in, default_eps)
+        self.norm_out = Normalize(block_in)
         self.conv_out = torch.nn.Conv2d(block_in,
                                         2*z_channels if double_z else z_channels,
                                         kernel_size=3,
@@ -461,7 +436,7 @@ class Encoder(nn.Module):
         temb = None
 
         # downsampling
-        hs = [self.conv_in(x.type(self.conv_in.weight.dtype).to(self.conv_in.weight.device))]
+        hs = [self.conv_in(x)]
         for i_level in range(self.num_resolutions):
             for i_block in range(self.num_res_blocks):
                 h = self.down[i_level].block[i_block](hs[-1], temb)
@@ -478,11 +453,7 @@ class Encoder(nn.Module):
         h = self.mid.block_2(h, temb)
 
         # end
-        if self.force_type_convert:
-            h = self.norm_out.float()(h.float())
-            h = h.half()
-        else:
-            h = self.norm_out(h)
+        h = self.norm_out(h)
         h = nonlinearity(h)
         h = self.conv_out(h)
         return h
@@ -490,7 +461,7 @@ class Encoder(nn.Module):
 
 class Decoder(nn.Module):
     def __init__(self, *, ch, out_ch, ch_mult=(1,2,4,8), num_res_blocks,
-                 attn_resolutions, default_eps=False, force_type_convert=False, dropout=0.0, resamp_with_conv=True, in_channels,
+                 attn_resolutions, dropout=0.0, resamp_with_conv=True, in_channels,
                  resolution, z_channels, give_pre_end=False, tanh_out=False, use_linear_attn=False,
                  attn_type="vanilla", **ignorekwargs):
         super().__init__()
@@ -522,15 +493,11 @@ class Decoder(nn.Module):
         # middle
         self.mid = nn.Module()
         self.mid.block_1 = ResnetBlock(in_channels=block_in,
-                                       default_eps=default_eps,
-                                       force_type_convert=force_type_convert,
                                        out_channels=block_in,
                                        temb_channels=self.temb_ch,
                                        dropout=dropout)
-        self.mid.attn_1 = make_attn(block_in, default_eps, force_type_convert, attn_type=attn_type)
+        self.mid.attn_1 = make_attn(block_in, attn_type=attn_type)
         self.mid.block_2 = ResnetBlock(in_channels=block_in,
-                                       default_eps=default_eps,
-                                       force_type_convert=force_type_convert,
                                        out_channels=block_in,
                                        temb_channels=self.temb_ch,
                                        dropout=dropout)
@@ -543,14 +510,12 @@ class Decoder(nn.Module):
             block_out = ch*ch_mult[i_level]
             for i_block in range(self.num_res_blocks+1):
                 block.append(ResnetBlock(in_channels=block_in,
-                                         default_eps=default_eps,
-                                         force_type_convert=force_type_convert,
                                          out_channels=block_out,
                                          temb_channels=self.temb_ch,
                                          dropout=dropout))
                 block_in = block_out
                 if curr_res in attn_resolutions:
-                    attn.append(make_attn(block_in, default_eps, force_type_convert, attn_type=attn_type))
+                    attn.append(make_attn(block_in, attn_type=attn_type))
             up = nn.Module()
             up.block = block
             up.attn = attn
@@ -560,8 +525,7 @@ class Decoder(nn.Module):
             self.up.insert(0, up) # prepend to get consistent order
 
         # end
-        self.force_type_convert = force_type_convert
-        self.norm_out = Normalize(block_in, default_eps)
+        self.norm_out = Normalize(block_in)
         self.conv_out = torch.nn.Conv2d(block_in,
                                         out_ch,
                                         kernel_size=3,
@@ -596,11 +560,7 @@ class Decoder(nn.Module):
         if self.give_pre_end:
             return h
 
-        if self.force_type_convert:
-            h = self.norm_out.float()(h.float())
-            h = h.half()
-        else:
-            h = self.norm_out(h)
+        h = self.norm_out(h)
         h = nonlinearity(h)
         h = self.conv_out(h)
         if self.tanh_out:
@@ -827,7 +787,7 @@ class FirstStagePostProcessor(nn.Module):
 
         if n_channels is None:
             n_channels = self.pretrained_model.encoder.ch
-        
+
         self.proj_norm = Normalize(in_channels,num_groups=in_channels//2)
         self.proj = nn.Conv2d(in_channels,n_channels,kernel_size=3,
                             stride=1,padding=1)

@@ -1,9 +1,3 @@
-# --------------------------------------------------------
-# Stable-Diffusion-Torch
-# Based on Stable-Diffusion (https://github.com/CompVis/stable-diffusion)
-# Removed Pytorch-lightning by Zigang Geng (zigang@mail.ustc.edu.cn)
-# --------------------------------------------------------
-
 from abc import abstractmethod
 from functools import partial
 import math
@@ -23,56 +17,15 @@ from ldm.modules.diffusionmodules.util import (
     normalization,
     timestep_embedding,
 )
-from ldm.modules.attention import SpatialTransformer, CrossAttention, FeedForward
+from ldm.modules.attention import SpatialTransformer
 
 
 # dummy replace
-def convert_module_to_f16(l):
-    """
-    Convert primitive modules to float16.
-    """
-    if isinstance(l, (nn.Conv1d, nn.Conv2d, nn.Conv3d)):
-        l.weight.data = l.weight.data.half()
-        if l.bias is not None:
-            l.bias.data = l.bias.data.half()
+def convert_module_to_f16(x):
+    pass
 
-
-def convert_module_to_f32(l):
-    """
-    Convert primitive modules to float32, undoing convert_module_to_f16().
-    """
-    if isinstance(l, (nn.Conv1d, nn.Conv2d, nn.Conv3d)):
-        l.weight.data = l.weight.data.float()
-        if l.bias is not None:
-            l.bias.data = l.bias.data.float()
-
-
-def convert_some_linear_to_f16(l):
-    """
-    Convert linear modules to float16.
-    """
-    if isinstance(l, nn.Linear):
-        l.weight.data = l.weight.data.half()
-        if l.bias is not None:
-            l.bias.data = l.bias.data.half()
-
-
-def convert_some_linear_to_f32(l):
-    """
-    Convert linear modules to float32.
-    """
-    if isinstance(l, nn.Linear):
-        l.weight.data = l.weight.data.float()
-        if l.bias is not None:
-            l.bias.data = l.bias.data.float()
-
-
-class PositionEmbedding(nn.Module):
-    def __init__(self, embed_dim, spacial_dim):
-        super().__init__()
-        self.positional_embedding = nn.Parameter(th.randn(embed_dim, spacial_dim ** 2 + 1) / embed_dim ** 0.5)
-    def forward(self):
-        return self.positional_embedding
+def convert_module_to_f32(x):
+    pass
 
 
 ## go
@@ -89,7 +42,7 @@ class AttentionPool2d(nn.Module):
         output_dim: int = None,
     ):
         super().__init__()
-        self.positional_embedding = PositionEmbedding(embed_dim, spacial_dim)
+        self.positional_embedding = nn.Parameter(th.randn(embed_dim, spacial_dim ** 2 + 1) / embed_dim ** 0.5)
         self.qkv_proj = conv_nd(1, embed_dim, 3 * embed_dim, 1)
         self.c_proj = conv_nd(1, embed_dim, output_dim or embed_dim, 1)
         self.num_heads = embed_dim // num_heads_channels
@@ -99,7 +52,7 @@ class AttentionPool2d(nn.Module):
         b, c, *_spatial = x.shape
         x = x.reshape(b, c, -1)  # NC(HW)
         x = th.cat([x.mean(dim=-1, keepdim=True), x], dim=-1)  # NC(HW+1)
-        x = x + self.positional_embedding()[None, :, :].to(x.dtype)  # NC(HW+1)
+        x = x + self.positional_embedding[None, :, :].to(x.dtype)  # NC(HW+1)
         x = self.qkv_proj(x)
         x = self.attention(x)
         x = self.c_proj(x)
@@ -131,13 +84,7 @@ class TimestepEmbedSequential(nn.Sequential, TimestepBlock):
             elif isinstance(layer, SpatialTransformer):
                 x = layer(x, context)
             else:
-                if isinstance(layer, Downsample) or isinstance(layer, Upsample):
-                    x = layer(x)
-                else:
-                    if hasattr(layer, 'weight'):  
-                        x = layer(x.type(layer.weight.dtype))
-                    else:  
-                        x = layer(x.type(emb.dtype))
+                x = layer(x)
         return x
 
 
@@ -300,16 +247,12 @@ class ResBlock(TimestepBlock):
         :param emb: an [N x emb_channels] Tensor of timestep embeddings.
         :return: an [N x C x ...] Tensor of outputs.
         """
-        # return checkpoint(
-        #     self._forward, (x, emb), self.use_checkpoint
-        # )
         return checkpoint(
             self._forward, (x, emb), self.parameters(), self.use_checkpoint
         )
 
 
     def _forward(self, x, emb):
-        x = x.type(self.emb_layers[1].weight.dtype)
         if self.updown:
             in_rest, in_conv = self.in_layers[:-1], self.in_layers[-1]
             h = in_rest(x)
@@ -318,7 +261,7 @@ class ResBlock(TimestepBlock):
             h = in_conv(h)
         else:
             h = self.in_layers(x)
-        emb_out = self.emb_layers(emb.type(self.emb_layers[1].weight.dtype)).type(h.dtype)
+        emb_out = self.emb_layers(emb).type(h.dtype)
         while len(emb_out.shape) < len(h.shape):
             emb_out = emb_out[..., None]
         if self.use_scale_shift_norm:
@@ -329,7 +272,7 @@ class ResBlock(TimestepBlock):
         else:
             h = h + emb_out
             h = self.out_layers(h)
-        return self.skip_connection(x) + h.type(self.emb_layers[1].weight.dtype)
+        return self.skip_connection(x) + h
 
 
 class AttentionBlock(nn.Module):
@@ -369,8 +312,8 @@ class AttentionBlock(nn.Module):
         self.proj_out = zero_module(conv_nd(1, channels, channels, 1))
 
     def forward(self, x):
-        # return checkpoint(self._forward, (x,), self.use_checkpoint)
-        return checkpoint(self._forward, (x,), self.parameters(), self.use_checkpoint)   # TODO: check checkpoint usage, is True # TODO: fix the .half call!!!
+        return checkpoint(self._forward, (x,), self.parameters(), True)   # TODO: check checkpoint usage, is True # TODO: fix the .half call!!!
+        #return pt_checkpoint(self._forward, x)  # pytorch
 
     def _forward(self, x):
         b, c, *spatial = x.shape
@@ -512,8 +455,6 @@ class UNetModel(nn.Module):
         num_classes=None,
         use_checkpoint=False,
         use_fp16=False,
-        default_eps=False,
-        force_type_convert=False,
         num_heads=-1,
         num_head_channels=-1,
         num_heads_upsample=-1,
@@ -614,7 +555,7 @@ class UNetModel(nn.Module):
                             num_head_channels=dim_head,
                             use_new_attention_order=use_new_attention_order,
                         ) if not use_spatial_transformer else SpatialTransformer(
-                            ch, num_heads, dim_head, default_eps=default_eps, force_type_convert=force_type_convert, depth=transformer_depth, context_dim=context_dim
+                            ch, num_heads, dim_head, depth=transformer_depth, context_dim=context_dim
                         )
                     )
                 self.input_blocks.append(TimestepEmbedSequential(*layers))
@@ -669,7 +610,7 @@ class UNetModel(nn.Module):
                 num_head_channels=dim_head,
                 use_new_attention_order=use_new_attention_order,
             ) if not use_spatial_transformer else SpatialTransformer(
-                            ch, num_heads, dim_head, default_eps=default_eps, force_type_convert=force_type_convert, depth=transformer_depth, context_dim=context_dim
+                            ch, num_heads, dim_head, depth=transformer_depth, context_dim=context_dim
                         ),
             ResBlock(
                 ch,
@@ -715,7 +656,7 @@ class UNetModel(nn.Module):
                             num_head_channels=dim_head,
                             use_new_attention_order=use_new_attention_order,
                         ) if not use_spatial_transformer else SpatialTransformer(
-                            ch, num_heads, dim_head, default_eps=default_eps, force_type_convert=force_type_convert, depth=transformer_depth, context_dim=context_dim
+                            ch, num_heads, dim_head, depth=transformer_depth, context_dim=context_dim
                         )
                     )
                 if level and i == num_res_blocks:
@@ -750,14 +691,6 @@ class UNetModel(nn.Module):
             #nn.LogSoftmax(dim=1)  # change to cross_entropy and produce non-normalized logits
         )
 
-        # if use_fp16:
-        #     self.convert_to_fp16()
-        # for name, m in self.named_modules():
-        #     if 'output_blocks.11.1' in name:
-        #         if isinstance(m, (nn.Conv2d, nn.LayerNorm)) or 'proj_out' in name:
-        #             m.weight.data = m.weight.data.float()
-        #             m.bias.data = m.bias.data.float()
-
     def convert_to_fp16(self):
         """
         Convert the torso of the model to float16.
@@ -766,10 +699,6 @@ class UNetModel(nn.Module):
         self.middle_block.apply(convert_module_to_f16)
         self.output_blocks.apply(convert_module_to_f16)
 
-        for m in self.modules():
-            if isinstance(m, (CrossAttention, FeedForward)):
-                m.apply(convert_some_linear_to_f16)   
-
     def convert_to_fp32(self):
         """
         Convert the torso of the model to float32.
@@ -777,10 +706,6 @@ class UNetModel(nn.Module):
         self.input_blocks.apply(convert_module_to_f32)
         self.middle_block.apply(convert_module_to_f32)
         self.output_blocks.apply(convert_module_to_f32)
-
-        for m in self.modules():
-            if isinstance(m, (CrossAttention, FeedForward)):
-                m.apply(convert_some_linear_to_f32)   
 
     def forward(self, x, timesteps=None, context=None, y=None,**kwargs):
         """
@@ -796,7 +721,7 @@ class UNetModel(nn.Module):
         ), "must specify y if and only if the model is class-conditional"
         hs = []
         t_emb = timestep_embedding(timesteps, self.model_channels, repeat_only=False)
-        emb = self.time_embed(t_emb.type(self.time_embed[0].weight.dtype))
+        emb = self.time_embed(t_emb)
 
         if self.num_classes is not None:
             assert y.shape == (x.shape[0],)
@@ -996,9 +921,6 @@ class EncoderUNetModel(nn.Module):
         else:
             raise NotImplementedError(f"Unexpected {pool} pooling")
 
-        # if use_fp16:
-        #     self.convert_to_fp16()
-
     def convert_to_fp16(self):
         """
         Convert the torso of the model to float16.
@@ -1006,20 +928,12 @@ class EncoderUNetModel(nn.Module):
         self.input_blocks.apply(convert_module_to_f16)
         self.middle_block.apply(convert_module_to_f16)
 
-        for m in self.modules():
-            if isinstance(m, (CrossAttention, FeedForward)):
-                m.apply(convert_some_linear_to_f16)   
-
     def convert_to_fp32(self):
         """
         Convert the torso of the model to float32.
         """
         self.input_blocks.apply(convert_module_to_f32)
         self.middle_block.apply(convert_module_to_f32)
-
-        for m in self.modules():
-            if isinstance(m, (CrossAttention, FeedForward)):
-                m.apply(convert_some_linear_to_f32)   
 
     def forward(self, x, timesteps):
         """
@@ -1044,3 +958,4 @@ class EncoderUNetModel(nn.Module):
         else:
             h = h.type(x.dtype)
             return self.out(h)
+

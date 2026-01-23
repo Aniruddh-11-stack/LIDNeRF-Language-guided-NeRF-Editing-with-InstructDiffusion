@@ -10,7 +10,11 @@ import time
 import json
 import pickle
 import wandb
-import deepspeed
+try:
+    import deepspeed
+except ImportError:
+    deepspeed = None
+
 
 from packaging import version
 from omegaconf import OmegaConf
@@ -518,8 +522,19 @@ if __name__ == "__main__":
         print("++++ NOT USING LR SCALING ++++")
         print(f"Setting learning rate to {model.learning_rate:.2e}")
 
-    if not opt.amd:
+    # Dynamic Device Selection
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+        torch.cuda.set_device(opt.local_rank)
         model.cuda()
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
+        print(f"#### Using Apple MPS Acceleration ####")
+        model.to(device)
+    else:
+        device = torch.device("cpu")
+        print(f"#### Using CPU (Slow) ####")
+        model.to(device)
 
     if config.model.params.fp16 and config.model.params.deepspeed == '':
         scaler = amp.GradScaler()
