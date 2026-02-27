@@ -466,8 +466,11 @@ class UNetModel(nn.Module):
         context_dim=None,                 # custom transformer support
         n_embed=None,                     # custom support for prediction of discrete ids into codebook of first stage vq model
         legacy=True,
+        **kwargs,
     ):
         super().__init__()
+        if "force_type_convert" in kwargs:
+            kwargs.pop("force_type_convert")
         if use_spatial_transformer:
             assert context_dim is not None, 'Fool!! You forgot to include the dimension of your cross-attention conditioning...'
 

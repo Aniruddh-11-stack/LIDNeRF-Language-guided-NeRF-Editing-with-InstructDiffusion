@@ -8,6 +8,7 @@ This repository contains the implementation for editing Neural Radiance Fields (
 - **Language-Guided Editing**: Edit 3D scenes using natural language prompts.
 - **Cross-Platform**: optimized for both **NVIDIA GPUs (CUDA)** and **Apple Silicon (Mac M1/M2/M3)**.
 - **Efficient**: Leverages Nerfacto for high-quality scene synthesis.
+- **Modernized & Patched**: Includes support for Gradio 5, native model dimension padding for Standard SD 1.5 Base Checkpoints, and `taming-transformers` module integration.
 
 ## 🤝 How to Fork & Contribute
 1.  **Fork the Repo**: Click the "Fork" button at the top-right of this page to create your own copy.
@@ -42,14 +43,19 @@ For maximum performance using CUDA.
     pip install -r requirements.txt
     ```
 2.  **Install DeepSpeed (Optional but Recommended)**:
-    Required for faster training on NVIDIA cards.
+    Required for faster training on NVIDIA cards. Note: DeepSpeed is not fully supported on Windows. If training on Windows, `main.py` seamlessly falls back to the `gloo` backend.
     ```bash
     pip install deepspeed
     ```
-3.  **Run**:
-    The script will automatically detect your CUDA device.
+3.  **Run the Interactive Gradio Interface**:
+    For Windows users, simply execute the included batch script to bypass execution policies, load the virtual environment, and start the local server out-of-the-box:
+    ```cmd
+    run_editor.bat
+    ```
+4.  **Run the Core Training Pipeline**:
+    The script automatically configures distributed training.
     ```bash
-    python main.py --base configs/your_config.yaml --train True --name test_run
+    torchrun --nproc_per_node=1 main.py --base configs/your_config.yaml --train True --name test_run
     ```
 
 ## 📂 Project Structure

@@ -443,7 +443,7 @@ if __name__ == "__main__":
         torch.distributed.init_process_group(backend='gloo', init_method='env://', world_size=world_size, rank=rank)
     else:
         torch.cuda.set_device(opt.local_rank)
-        torch.distributed.init_process_group(backend='nccl', init_method='env://', world_size=world_size, rank=rank)
+        torch.distributed.init_process_group(backend='gloo', init_method='env://', world_size=world_size, rank=rank)
     torch.distributed.barrier()
     
     seed = opt.seed + dist.get_rank()
@@ -487,7 +487,7 @@ if __name__ == "__main__":
 
     # model
     model = instantiate_from_config(config.model)
-    model_ema = LitEma(model, decay_resume=config.model.params.get('ema_resume', 0.9999))
+    model_ema = LitEma(model, decay=config.model.params.get('ema_resume', 0.9999))
 
     # data
     data = instantiate_from_config(config.data)

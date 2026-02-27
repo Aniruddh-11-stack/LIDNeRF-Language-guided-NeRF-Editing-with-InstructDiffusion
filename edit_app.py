@@ -34,15 +34,9 @@ from stable_diffusion.ldm.util import instantiate_from_config
 
 
 def load_model_from_config(config, ckpt, vae_ckpt=None, verbose=False):
+    config.model.params.ckpt_path = ckpt
     model = instantiate_from_config(config.model)
-
-    print(f"Loading model from {ckpt}")
-    pl_sd = torch.load(ckpt, map_location="cpu")
-    if 'state_dict' in pl_sd:
-        pl_sd = pl_sd['state_dict']
-    m, u = model.load_state_dict(pl_sd, strict=False)
-
-    print(m, u)
+    print(f"Loaded model from {ckpt}")
     return model
 
 
@@ -275,11 +269,11 @@ def main(ckpt="checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt"):
     with image_blocks as demo:
         gr.HTML(get_header())
         with gr.Group():
-            with gr.Box():
+            with gr.Column():
                 with gr.Row():
 
                     with gr.Column():
-                        image = gr.Image(source='upload', tool=None, elem_id="image_upload", type="pil", label="Source Image")
+                        image = gr.Image(elem_id="image_upload", type="pil", label="Source Image")
                         instruction = gr.Textbox(lines=3, placeholder="Enter text to edit", label="Text")
 
                         cfg_text = gr.Slider(label="Guidance scale (TXT)", value=7.0, maximum=15,interactive=True)
@@ -290,17 +284,14 @@ def main(ckpt="checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt"):
 
                         seed = gr.Slider(0, 10000, label='Seed', value=0, step=1)
 
-                        with gr.Row(elem_id="prompt-container", mobile_collapse=False, equal_height=True):
+                        with gr.Row(elem_id="prompt-container", equal_height=True):
                             btn = gr.Button(
                                 "Edit!",
-                                margin=False,
-                                rounded=(False, True, True, False),
-                                full_width=True,
                             )
 
                     # output
                     with gr.Column():
-                        image_out = gr.Image(label="Output", elem_id="output-img", height=400, show_download_button=True)
+                        image_out = gr.Image(label="Output", elem_id="output-img", height=400)
 
                     partial_predict = partial(
                         predict, 
@@ -329,7 +320,7 @@ def main(ckpt="checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt"):
                     """
                 )
 
-    image_blocks.launch(share=True, max_threads=1).queue()
+    image_blocks.queue().launch(share=True)
 
 
 if __name__ == "__main__":

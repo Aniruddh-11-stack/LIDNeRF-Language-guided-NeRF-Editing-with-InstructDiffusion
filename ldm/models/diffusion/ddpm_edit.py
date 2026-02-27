@@ -473,6 +473,10 @@ class LatentDiffusion(DDPM):
             conditioning_key = None
         ckpt_path = kwargs.pop("ckpt_path", None)
         ignore_keys = kwargs.pop("ignore_keys", [])
+        if "fp16" in kwargs:
+            kwargs.pop("fp16")
+        if "deepspeed" in kwargs:
+            kwargs.pop("deepspeed")
         super().__init__(conditioning_key=conditioning_key, *args, load_ema=load_ema, **kwargs)
         self.concat_mode = concat_mode
         self.cond_stage_trainable = cond_stage_trainable
