@@ -1,115 +1,114 @@
-import edit_cli
-import numpy as np
-import matplotlib.pyplot as plt
-import cv2
+"""LIDNeRF masked editing: InstructDiffusion edit + Lang-SAM masks.
+
+For each input image:
+  1. InstructDiffusion edits the whole image from the text instruction.
+  2. Lang-SAM segments the target object in the edited image (edited foreground).
+  3. Lang-SAM segments the same object in the original image.
+  4. Final image = original background + edited foreground.
+
+Outputs (all under --outdir):
+  final_imgs_<seed>/<name>.jpg                 final composited frame
+  image_masked_<seed>/image_masked_<name>.jpg  edited foreground (Lang-SAM on edited image)
+  image_masked1_<seed>/image_masked1_<name>.jpg original object (Lang-SAM on input image)
+"""
 import os
-from os import listdir
-import math
 import random
 import sys
-from argparse import ArgumentParser
 
+import numpy as np
 from PIL import Image
 from lang_sam import LangSAM
 
-def rp_main(model,model_sam,seed,args,fd,images=""):
-    edited_image= edit_cli.main(model, args, seed)  # InstructDiffusion model is called
-    
+import edit_cli
+
+IMAGE_EXTS = (".jpg", ".jpeg", ".png")
+
+
+def _union_mask(masks):
+    """Lang-SAM masks tensor -> single boolean HxW mask, or None if nothing was found."""
+    mask_array = masks.detach().cpu().numpy()
+    if len(mask_array) == 0:
+        return None
+    return np.logical_or.reduce(mask_array).astype(bool)
+
+
+def rp_main(model, model_sam, seed, args, outdir, name):
+    final_dir = os.path.join(outdir, f"final_imgs_{seed}")
+    masked_dir = os.path.join(outdir, f"image_masked_{seed}")
+    masked1_dir = os.path.join(outdir, f"image_masked1_{seed}")
+    for d in (final_dir, masked_dir, masked1_dir):
+        os.makedirs(d, exist_ok=True)
+    final_path = os.path.join(final_dir, f"{name}.jpg")
+
+    edited_image = edit_cli.main(model, args, seed)  # InstructDiffusion
     text_prompt = args.edit
     input_image = Image.open(args.input).convert("RGB")
-        
+
+    # Edited foreground: segment the object in the edited image.
     masks, boxes, phrases, logits = model_sam.predict(edited_image, text_prompt)
-    mask = masks.detach().cpu()
-    mask_array = mask.numpy()
-
-    if len(mask_array)>1:
-        mask_array = [np.logical_or.reduce(mask_array)]
-    elif len(mask_array)==0:
-        print("Return")
-        input_image.save(fd+"/final_imgs_"+str(seed)+"/"+images+".jpg")
-        return
-
-    print(len(mask_array))
-    print(mask_array[0].shape)
-    
-    m = Image.fromarray(mask_array[0])
+    mask = _union_mask(masks)
+    if mask is None:
+        print(f"[{name}] Lang-SAM found no object in the edited image; keeping the original frame.")
+        input_image.save(final_path)
+        return final_path
 
     img_np = np.array(edited_image)
     image_masked = img_np.copy()
-    image_masked[np.logical_not(mask_array[0])] = 0
+    image_masked[np.logical_not(mask)] = 0
+    Image.fromarray(image_masked).save(os.path.join(masked_dir, f"image_masked_{name}.jpg"))
 
-    im = Image.fromarray(image_masked)
-    if args.num_imgs!=1:
-        im.save(fd+"/image_masked_"+str(seed)+"/image_masked_"+images+"_"+str(seed)+".jpg")
-    else:
-        im.save(fd+"/image_masked_"+images+"_"+str(seed)+".jpg")
-
+    # Original object: segment the same object in the input image.
     masks1, boxes1, phrases1, logits1 = model_sam.predict(input_image, text_prompt)
-    mask1 = masks1.detach().cpu()
-    mask_array1 = mask1.numpy()
-
-    if len(mask_array1)>1:
-        mask_array1 = [np.logical_or.reduce(mask_array1)]
-    elif len(mask_array1)==0:
-        print("Return")
-        return
-    
-    m1 = Image.fromarray(mask_array1[0])
+    mask1 = _union_mask(masks1)
+    if mask1 is None:
+        print(f"[{name}] Lang-SAM found no object in the original image; keeping the original frame.")
+        input_image.save(final_path)
+        return final_path
 
     img_np1 = np.array(input_image)
     image_masked1 = img_np1.copy()
-    image_masked1[np.logical_not(mask_array1[0])] = 0
+    image_masked1[np.logical_not(mask1)] = 0
+    Image.fromarray(image_masked1).save(os.path.join(masked1_dir, f"image_masked1_{name}.jpg"))
 
-    im1 = Image.fromarray(image_masked1)
-    if args.num_imgs!=1:
-        im1.save(fd+"/image_masked1_"+str(seed)+"/image_masked1_"+images+"_"+str(seed)+".jpg")
-    else:
-        im1.save(fd+"/image_masked1_"+images+"_"+str(seed)+".jpg")
-    
+    # Final = original background + edited foreground.
     bg = img_np1 - image_masked1
     final_image = bg + image_masked
-    final_image = Image.fromarray(final_image)
-    if args.num_imgs!=1:
-        final_image.save(fd+"/final_imgs_"+str(seed)+"/"+images+".jpg")
-    else:
-        final_image.save(fd+"/final_imgs_"+str(seed)+"/"+images+".jpg")
+    Image.fromarray(final_image).save(final_path)
+    print(f"[{name}] saved {final_path}")
+    return final_path
+
 
 def main():
-    parser = ArgumentParser()
-    parser.add_argument("--resolution", default=512, type=int)
-    parser.add_argument("--num_imgs", default=1, type=int)
-    parser.add_argument("--steps", default=100, type=int)
-    parser.add_argument("--config", default="configs/instruct_diffusion.yaml", type=str)
-    parser.add_argument("--ckpt", default="/home/intel-user1/checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt", type=str)
-    parser.add_argument("--vae-ckpt", default=None, type=str)
-    parser.add_argument("--input", required=True, type=str)
-    parser.add_argument("--outdir", default="logs", type=str)
-    parser.add_argument("--edit", required=True, type=str)
-    parser.add_argument("--cfg-text", default=5.0, type=float)
-    parser.add_argument("--cfg-image", default=1.25, type=float)
-    parser.add_argument("--outdir_mask", default="LangSAM_masks/masks_InsDif", type=str)
-    parser.add_argument("--seed", type=int)
+    parser = edit_cli.build_parser()
+    parser.add_argument("--num_imgs", default=1, type=int,
+                        help="Kept for compatibility; a folder --input is always processed as a batch.")
+    parser.add_argument("--outdir_mask", default="LangSAM_masks/masks_InsDif", type=str,
+                        help="Unused; kept for compatibility.")
+    parser.set_defaults(outdir="generated_outputs")
     args = parser.parse_args()
+
+    if not os.path.exists(args.ckpt):
+        sys.exit(f"Checkpoint not found: {args.ckpt}\nRun: bash scripts/download_pretrained_instructdiffusion.sh")
 
     model = edit_cli.initialize(args)
     model_sam = LangSAM()
     seed = random.randint(0, 100000) if args.seed is None else args.seed
-    
-    if args.num_imgs==1:
-        rp_main(model,model_sam,seed,args,args.outdir)
-    
-    elif args.num_imgs>1:
-        folder_dir = args.input
-        final_direc = "/home/intel-user1/InstructDiffusion/logs/RP_tests"
-        print(final_direc)
-        os.mkdir(final_direc+"/final_imgs_"+str(seed))
-        os.mkdir(final_direc+"/image_masked_"+str(seed))
-        os.mkdir(final_direc+"/image_masked1_"+str(seed))
-        for images in os.listdir(folder_dir):
-            if (images.endswith(".jpg")):
-                args.input = folder_dir+"/"+images
-                rp_main(model,model_sam,seed,args,final_direc,images[:-4])
-    
+    os.makedirs(args.outdir, exist_ok=True)
+
+    if os.path.isdir(args.input):
+        folder = args.input
+        images = sorted(f for f in os.listdir(folder) if f.lower().endswith(IMAGE_EXTS))
+        if not images:
+            sys.exit(f"No images ({', '.join(IMAGE_EXTS)}) found in {folder}")
+        for fname in images:
+            args.input = os.path.join(folder, fname)
+            rp_main(model, model_sam, seed, args, args.outdir, os.path.splitext(fname)[0])
+    else:
+        if args.num_imgs > 1:
+            print("--num_imgs > 1 but --input is a single file; editing just that file.")
+        name = os.path.splitext(os.path.basename(args.input))[0]
+        rp_main(model, model_sam, seed, args, args.outdir, name)
+
 
 if __name__ == "__main__":
     main()
