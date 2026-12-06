@@ -18,6 +18,12 @@ set "PYTHONPATH=%PYTHONPATH%;%CD%\taming-transformers"
 
 :: Launch the Gradio Interface
 echo Launching Gradio UI...
-python edit_app.py --ckpt checkpoints\v1-5-pruned-emaonly.ckpt
+if not exist "checkpoints\v1-5-pruned-emaonly-adaption-task-humanalign.ckpt" (
+    echo [ERROR] InstructDiffusion checkpoint not found in checkpoints\
+    echo Download it with scripts\download_pretrained_instructdiffusion.sh ^(Git Bash / WSL^)
+    pause
+    exit /b 1
+)
+python edit_app.py --ckpt checkpoints\v1-5-pruned-emaonly-adaption-task-humanalign.ckpt
 
 pause

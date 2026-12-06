@@ -198,6 +198,8 @@ pip install deepspeed
 
 ### Extra dependencies
 
+> **Tip:** Nerfstudio and InstructDiffusion pin different library versions. The simplest setup is two Python environments: one for nerfstudio (`ns-train`, `ns-render`) and one for InstructDiffusion + Lang-SAM. `scripts/run_scene.py --edit-python <path to the second env's python>` connects them. On Windows, nerfstudio is easiest to install under WSL2.
+
 Lang-SAM is needed for masked edits:
 
 ```bash
@@ -224,41 +226,65 @@ bash scripts/download_pretrained_instructdiffusion.sh
 
 ## 🚀 Usage
 
-### 1. Build the base NeRF (Nerfacto)
+### 1. Run a whole scene with one command (fits an 8 GB GPU such as an RTX 4060)
 
-Capture 50–300 photos of the scene, or a video. Then process them and train:
+Instead of editing inside NeRF training (Instruct-NeRF2NeRF style: 10–15 GB of VRAM and 4–12 hours), `scripts/run_scene.py` edits every photo **once** and retrains:
 
-```bash
-ns-process-data images --data {RAW_IMAGES_DIR} --output-dir {PROCESSED_DATA_DIR}
-```
+1. Train the original scene.
+2. Edit a copy of the photos with InstructDiffusion + Lang-SAM (`RP_main.py`).
+3. Train on the edited photos.
+4. Render both scenes as videos along the captured camera path.
 
-```bash
-ns-train nerfacto --data {PROCESSED_DATA_DIR}
-```
-
-> **Tip:** Keep training images around 512 px on the long side to avoid OOM errors in the diffusion editor. Add `nerfstudio-data --downscale-factor {2,4,8}` to the end of the `ns-train` command if needed.
-
-### 2. Edit views (InstructDiffusion + Lang-SAM)
-
-`RP_main.py` runs the full masked-edit pipeline on one image, or on every `.jpg`/`.jpeg`/`.png` file in a folder (for example, your NeRF training frames):
+The Instruct-NeRF2NeRF datasets (Bear, Campsite, Face, Farm) from the [project page](https://instruct-nerf2nerf.github.io/) work as-is. The Poster scene is a Nerfstudio dataset:
 
 ```bash
-python RP_main.py --input path/to/frame.jpg --edit "Make the tents green" --outdir generated_outputs
+ns-download-data nerfstudio --capture-name=poster
 ```
 
+Then run a scene, for example Bear:
+
 ```bash
-python RP_main.py --input path/to/frames/ --edit "Make the tents green" --outdir generated_outputs --seed 42
+python scripts/run_scene.py --data data/bear --name bear --edit "Turn the bear into a grizzly bear" --mask-prompt "bear"
 ```
+
+| Option | What it does |
+|---|---|
+| `--mask-prompt` | Short object name for Lang-SAM (`"bear"`, `"tent"`). Gives much better masks than the full instruction |
+| `--method` | `splatfacto` (default: sharper, fewer floaters) or `nerfacto` |
+| `--downscale 2` | Train on the half-size images (`images_2`) to save time and memory |
+| `--steps` | Diffusion steps per photo (default 50) |
+| `--edit-python` | Python of the InstructDiffusion + Lang-SAM environment, if it's separate from your nerfstudio environment |
+
+Every step is skipped if its output already exists, so you can stop the run and start the same command again to continue. Videos are written to `renders/<name>_original.mp4` and `renders/<name>_edited.mp4`. To add them to this README:
+
+```bash
+python scripts/make_readme_media.py renders/bear_original.mp4 renders/bear_edited.mp4 --name bear
+```
+
+This writes `docs/videos/bear.mp4` (full length, side by side) and `docs/gifs/bear.gif` (an 8-second preview that plays on GitHub), and prints the HTML to paste in.
+
+> Rough timings on an RTX 4060 for about 200 photos: training ~20–60 min per scene, editing ~10–20 s per photo. These are estimates.
+
+### 2. Edit photos only (InstructDiffusion + Lang-SAM)
+
+`RP_main.py` edits one image, or every `.jpg`/`.jpeg`/`.png` file in a folder:
+
+```bash
+python RP_main.py --input path/to/frames/ --edit "Make the tents green" --mask-prompt "tent" --outdir generated_outputs
+```
+
+It runs in two phases so that the two models never share the GPU. First InstructDiffusion edits every photo, then it is unloaded and Lang-SAM builds the masks. Finished photos are skipped, so rerunning the same command resumes an interrupted run (add `--overwrite` to redo everything). It works with both the current Lang-SAM (SAM 2.1) and older versions.
 
 Outputs are written under `--outdir`:
 
 | Folder | Contents |
 |---|---|
-| `final_imgs_<seed>/` | Final frames: edited pixels inside the object region, original pixels everywhere else |
-| `image_masked_<seed>/` | Edited foreground (Lang-SAM mask on the InstructDiffusion output) |
-| `image_masked1_<seed>/` | Original object (Lang-SAM mask on the input) |
+| `final_imgs_<seed>/` | Final photos, with the same file names and formats as the inputs: edited pixels inside the object region, original pixels everywhere else |
+| `edited_<seed>/` | Raw InstructDiffusion output for each photo |
+| `image_masked_<seed>/` | The object in the edited photo (Lang-SAM mask) |
+| `image_masked1_<seed>/` | The object in the original photo (Lang-SAM mask) |
 
-If Lang-SAM can't find the object in a frame, that frame is kept unedited. `--ckpt` defaults to `checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt`, which is where the download script puts it.
+If Lang-SAM can't find the object in a photo, that photo is kept unedited. The seed defaults to 42 and is the same for every photo, which keeps the edit consistent across views. `--ckpt` defaults to `checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt`, which is where the download script puts it.
 
 To run InstructDiffusion alone, without masks, use `edit_cli.py`:
 
@@ -274,9 +300,9 @@ python edit_app.py --ckpt checkpoints/v1-5-pruned-emaonly-adaption-task-humanali
 
 On Windows, just run `run_editor.bat`. It activates `venv`, sets `PYTHONPATH` and launches the UI.
 
-### 4. Edit the full 3D scene
+### 4. Original Instruct-NeRF2NeRF method (needs 10–15 GB of VRAM)
 
-Run the Iterative Dataset Update on the trained Nerfacto model:
+This edits inside NeRF training (the Iterative Dataset Update). It does not fit an 8 GB GPU; use step 1 there instead:
 
 ```bash
 ns-train in2n --data {PROCESSED_DATA_DIR} --load-dir {outputs/.../nerfstudio_models} --pipeline.prompt "Make the tents green"
@@ -296,6 +322,8 @@ torchrun --nproc_per_node=1 main.py --base configs/your_config.yaml --train True
 
 ```
 ├── RP_main.py              # InstructDiffusion + Lang-SAM masked editing pipeline
+├── scripts/run_scene.py    # One command per scene: train → edit photos → retrain → render
+├── scripts/make_readme_media.py # Renders → docs/ GIF + MP4 for this README
 ├── edit_cli.py             # InstructDiffusion single-image CLI editor
 ├── edit_app.py             # Gradio interactive editor
 ├── main.py                 # Training entry point (auto-detects CUDA / MPS)

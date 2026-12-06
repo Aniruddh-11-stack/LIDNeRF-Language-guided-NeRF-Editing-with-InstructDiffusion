@@ -49,6 +49,10 @@ class CFGDenoiser(nn.Module):
 
 
 def load_model_from_config(config, ckpt, vae_ckpt=None, verbose=False):
+    # The config's ckpt_path points at a base SD 1.5 checkpoint (used for training).
+    # For inference we load the full InstructDiffusion checkpoint below, so skip it:
+    # otherwise the base checkpoint must exist and is loaded for nothing.
+    config.model.params.ckpt_path = None
     model = instantiate_from_config(config.model)
 
     print(f"Loading model from {ckpt}")
