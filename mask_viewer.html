@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LIDNeRF mask viewer</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 14px system-ui, sans-serif; background: #111; color: #ddd; }
+  header { position: sticky; top: 0; z-index: 2; background: #1b1b1b; padding: 10px 16px;
+           display: flex; gap: 16px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #333; }
+  header h1 { font-size: 16px; margin: 0; }
+  .bar { flex: 1; min-width: 160px; height: 8px; background: #333; border-radius: 4px; overflow: hidden; }
+  .bar > div { height: 100%; background: #3fbf5f; width: 0; transition: width .4s; }
+  label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .heads, .row { display: grid; grid-template-columns: 70px repeat(4, 1fr); gap: 6px; padding: 0 16px; }
+  .heads { padding-top: 10px; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .row { padding-top: 6px; padding-bottom: 6px; border-bottom: 1px solid #222; align-items: center; }
+  .row img { width: 100%; display: block; border-radius: 3px; background: #000; cursor: zoom-in; }
+  .tag { font-weight: 600; }
+  .tag small { display: block; font-weight: 400; color: #e0a040; margin-top: 4px; }
+  .empty { aspect-ratio: 3/2; border: 1px dashed #333; border-radius: 3px; display: flex;
+           align-items: center; justify-content: center; color: #555; font-size: 12px; }
+  #zoom { position: fixed; inset: 0; background: rgba(0,0,0,.9); display: none; z-index: 5;
+          align-items: center; justify-content: center; cursor: zoom-out; }
+  #zoom img { max-width: 96vw; max-height: 96vh; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">LIDNeRF mask viewer</h1>
+  <span id="count">–</span>
+  <div class="bar"><div id="fill"></div></div>
+  <label><input type="checkbox" id="newest" checked> newest first</label>
+  <label><input type="checkbox" id="doneOnly" checked> finished only</label>
+</header>
+<div class="heads"><span>frame</span><span>original</span><span>mask: original tents</span><span>mask: edited tents</span><span>final composite</span></div>
+<div id="rows"></div>
+<div id="zoom"><img alt=""></div>
+<script>
+// Live viewer for RP_main.py batch output. Serve the repo root, e.g.
+//   python -m http.server 8765 --bind 127.0.0.1
+// then open http://localhost:8765/mask_viewer.html?out=out/g&seed=42
+// URL parameters (all optional):
+//   images  folder with the input frames       (default data/campsite-small/images)
+//   out     RP_main.py --outdir                (default generated_outputs)
+//   seed    RP_main.py --seed                  (default 42)
+//   n       number of frames frame_00001..N    (default 174)
+//   title   heading text
+const q = new URLSearchParams(location.search);
+const IMAGES = q.get("images") || "data/campsite-small/images";
+const OUT = q.get("out") || "generated_outputs";
+const SEED = q.get("seed") || "42";
+const N = parseInt(q.get("n") || "174", 10);
+document.getElementById("title").textContent = q.get("title") || `${OUT} · seed ${SEED}`;
+const pad = n => String(n).padStart(5, "0");
+const paths = n => ({
+  orig:  `${IMAGES}/frame_${pad(n)}.jpg`,
+  m1:    `${OUT}/image_masked1_${SEED}/image_masked1_frame_${pad(n)}.jpg`,
+  m:     `${OUT}/image_masked_${SEED}/image_masked_frame_${pad(n)}.jpg`,
+  final: `${OUT}/final_imgs_${SEED}/frame_${pad(n)}.jpg`,
+});
+const exists = url => fetch(url, { method: "HEAD", cache: "no-store" }).then(r => r.ok).catch(() => false);
+const state = {};  // n -> {final, m1, m}
+
+async function poll() {
+  // Only re-check frames that are not finished yet.
+  const todo = [];
+  for (let n = 1; n <= N; n++) if (!state[n]?.final) todo.push(n);
+  for (let i = 0; i < todo.length; i += 12) {
+    await Promise.all(todo.slice(i, i + 12).map(async n => {
+      const p = paths(n);
+      const final = await exists(p.final);
+      if (!final) { state[n] = { final: false }; return; }
+      const [m1, m] = await Promise.all([exists(p.m1), exists(p.m)]);
+      state[n] = { final, m1, m, t: Date.now() };
+    }));
+    // Stop scanning once we hit a run of unfinished frames (batch goes in order).
+    if (todo.slice(i, i + 12).every(n => !state[n].final) && i > 0) break;
+  }
+  render();
+}
+
+function cell(src, ok, emptyText) {
+  return ok ? `<img loading="lazy" src="${src}">` : `<div class="empty">${emptyText}</div>`;
+}
+
+function render() {
+  const done = Object.entries(state).filter(([, s]) => s.final).map(([n]) => +n);
+  document.getElementById("count").textContent = `${done.length} / ${N} frames`;
+  document.getElementById("fill").style.width = `${100 * done.length / N}%`;
+  let list = document.getElementById("doneOnly").checked ? done : Array.from({ length: N }, (_, i) => i + 1);
+  list.sort((a, b) => a - b);
+  if (document.getElementById("newest").checked) list.reverse();
+  document.getElementById("rows").innerHTML = list.map(n => {
+    const s = state[n] || {}, p = paths(n);
+    const kept = s.final && !(s.m1 && s.m);
+    return `<div class="row">
+      <div class="tag">${n}${kept ? "<small>no tents found – original kept</small>" : ""}</div>
+      ${cell(p.orig, true)}
+      ${cell(p.m1, s.m1, s.final ? "none" : "pending")}
+      ${cell(p.m, s.m, s.final ? "none" : "pending")}
+      ${cell(p.final, s.final, "pending")}
+    </div>`;
+  }).join("");
+}
+
+document.getElementById("rows").addEventListener("click", e => {
+  if (e.target.tagName !== "IMG") return;
+  const z = document.getElementById("zoom");
+  z.querySelector("img").src = e.target.src;
+  z.style.display = "flex";
+});
+document.getElementById("zoom").addEventListener("click", e => e.currentTarget.style.display = "none");
+document.getElementById("newest").addEventListener("change", render);
+document.getElementById("doneOnly").addEventListener("change", render);
+poll();
+setInterval(poll, 20000);
+</script>
+</body>
+</html>

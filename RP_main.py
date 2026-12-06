@@ -71,8 +71,15 @@ def rp_main(model, model_sam, seed, args, outdir, name):
     Image.fromarray(image_masked1).save(os.path.join(masked1_dir, f"image_masked1_{name}.jpg"))
 
     # Final = original background + edited foreground.
-    bg = img_np1 - image_masked1
-    final_image = bg + image_masked
+    # Copy edited pixels into the original instead of adding uint8 arrays: adding
+    # wrapped values past 255 (rainbow artifacts) and left black holes where the
+    # original object's mask was larger than the edited one. Taking the edited
+    # image over the union of both masks covers the old object and the new one.
+    if img_np.shape != img_np1.shape:
+        raise ValueError(f"[{name}] edited image {img_np.shape} and input {img_np1.shape} differ in size")
+    region = mask | mask1
+    final_image = img_np1.copy()
+    final_image[region] = img_np[region]
     Image.fromarray(final_image).save(final_path)
     print(f"[{name}] saved {final_path}")
     return final_path
@@ -84,6 +91,8 @@ def main():
                         help="Kept for compatibility; a folder --input is always processed as a batch.")
     parser.add_argument("--outdir_mask", default="LangSAM_masks/masks_InsDif", type=str,
                         help="Unused; kept for compatibility.")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="Re-edit frames whose final image already exists (default: skip them, so a stopped batch resumes).")
     parser.set_defaults(outdir="generated_outputs")
     args = parser.parse_args()
 
@@ -101,8 +110,13 @@ def main():
         if not images:
             sys.exit(f"No images ({', '.join(IMAGE_EXTS)}) found in {folder}")
         for fname in images:
+            name = os.path.splitext(fname)[0]
+            done = os.path.join(args.outdir, f"final_imgs_{seed}", f"{name}.jpg")
+            if os.path.exists(done) and not args.overwrite:
+                print(f"[{name}] already done, skipping")
+                continue
             args.input = os.path.join(folder, fname)
-            rp_main(model, model_sam, seed, args, args.outdir, os.path.splitext(fname)[0])
+            rp_main(model, model_sam, seed, args, args.outdir, name)
     else:
         if args.num_imgs > 1:
             print("--num_imgs > 1 but --input is a single file; editing just that file.")
