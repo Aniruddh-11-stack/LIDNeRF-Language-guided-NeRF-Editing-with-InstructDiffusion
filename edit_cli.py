@@ -71,7 +71,7 @@ def main(model, args, seed):
     parser.add_argument("--resolution", default=512, type=int)
     parser.add_argument("--steps", default=100, type=int)
     parser.add_argument("--config", default="configs/instruct_diffusion.yaml", type=str)
-    parser.add_argument("--ckpt", default="/home/intel-user1/checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt", type=str)
+    parser.add_argument("--ckpt", default="checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt", type=str)
     parser.add_argument("--vae-ckpt", default=None, type=str)
     parser.add_argument("--input", required=True, type=str)
     parser.add_argument("--outdir", default="logs", type=str)

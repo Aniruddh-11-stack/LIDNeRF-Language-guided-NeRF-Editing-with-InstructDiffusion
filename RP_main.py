@@ -13,6 +13,8 @@ from PIL import Image
 from lang_sam import LangSAM
 
 def rp_main(model,model_sam,seed,args,fd,images=""):
+    if not images:
+        images = os.path.splitext(os.path.basename(args.input))[0]
     edited_image= edit_cli.main(model, args, seed)  # InstructDiffusion model is called
     
     text_prompt = args.edit
@@ -80,7 +82,7 @@ def main():
     parser.add_argument("--num_imgs", default=1, type=int)
     parser.add_argument("--steps", default=100, type=int)
     parser.add_argument("--config", default="configs/instruct_diffusion.yaml", type=str)
-    parser.add_argument("--ckpt", default="/home/intel-user1/checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt", type=str)
+    parser.add_argument("--ckpt", default="checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt", type=str)
     parser.add_argument("--vae-ckpt", default=None, type=str)
     parser.add_argument("--input", required=True, type=str)
     parser.add_argument("--outdir", default="logs", type=str)
@@ -96,15 +98,16 @@ def main():
     seed = random.randint(0, 100000) if args.seed is None else args.seed
     
     if args.num_imgs==1:
+        os.makedirs(os.path.join(args.outdir, "final_imgs_"+str(seed)), exist_ok=True)
         rp_main(model,model_sam,seed,args,args.outdir)
     
     elif args.num_imgs>1:
         folder_dir = args.input
-        final_direc = "/home/intel-user1/InstructDiffusion/logs/RP_tests"
+        final_direc = args.outdir
         print(final_direc)
-        os.mkdir(final_direc+"/final_imgs_"+str(seed))
-        os.mkdir(final_direc+"/image_masked_"+str(seed))
-        os.mkdir(final_direc+"/image_masked1_"+str(seed))
+        os.makedirs(final_direc+"/final_imgs_"+str(seed), exist_ok=True)
+        os.makedirs(final_direc+"/image_masked_"+str(seed), exist_ok=True)
+        os.makedirs(final_direc+"/image_masked1_"+str(seed), exist_ok=True)
         for images in os.listdir(folder_dir):
             if (images.endswith(".jpg")):
                 args.input = folder_dir+"/"+images
