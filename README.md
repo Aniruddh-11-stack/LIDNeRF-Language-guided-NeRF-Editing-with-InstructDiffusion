@@ -1,69 +1,323 @@
+<div align="center">
+
 # LIDNeRF: Language-guided NeRF Editing with InstructDiffusion
 
-This repository contains the implementation for editing Neural Radiance Fields (NeRF) using textual prompts. It integrates InstructDiffusion and Lang-SAM to allow for precise, language-guided editing of 3D NeRF scenes.
+**Edit 3D scenes using plain-English instructions.**
 
-![Banner](generated_outputs/result1.jpg)
+You type *"Make the tents green"* or *"Add sunglasses"*, and LIDNeRF edits the reconstructed 3D scene. Only the object you named changes. The rest of the scene stays as it was.
 
-## 🌟 Features
-- **Language-Guided Editing**: Edit 3D scenes using natural language prompts.
-- **Cross-Platform**: optimized for both **NVIDIA GPUs (CUDA)** and **Apple Silicon (Mac M1/M2/M3)**.
-- **Efficient**: Leverages Nerfacto for high-quality scene synthesis.
-- **Modernized & Patched**: Includes support for Gradio 5, native model dimension padding for Standard SD 1.5 Base Checkpoints, and `taming-transformers` module integration.
+[Pipeline](#-how-it-works) · [3D renders](#-3d-scene-renders-videos) · [Inputs → Outputs](#-inputs--outputs) · [Results](#-quantitative-results) · [Installation](#-installation) · [Usage](#-usage) · [Report (PDF)](Textual_NeRF_Editing.pdf)
 
-## 🤝 How to Fork & Contribute
-1.  **Fork the Repo**: Click the "Fork" button at the top-right of this page to create your own copy.
-2.  **Clone your Fork**:
-    ```bash
-    git clone https://github.com/YOUR_USERNAME/LIDNeRF.git
-    cd LIDNeRF
-    ```
-3.  **Create a Branch**: `git checkout -b my-new-feature`
-4.  **Commit & Push**: Submit a Pull Request!
+<img src="docs/images/results_our_approach.jpg" width="90%" alt="LIDNeRF results: original NeRF vs. 'Make the tents green', 'Add sunglasses', 'Turn the hair green'"/>
 
-## 🚀 Installation & Usage
+</div>
 
-### 🍎 Option A: For Mac Users (Apple Silicon)
-The code has been patched to automatically detect `MPS` (Metal Performance Shaders) acceleration.
+---
 
-1.  **Install Dependencies**:
-    ```bash
-    pip3 install -r requirements.txt
-    ```
-2.  **Run**:
-    ```bash
-    python3 main.py --base configs/your_config.yaml --train True --name test_run
-    ```
-    *Note: Performance will be slower than dedicated NVIDIA GPUs, but fully functional.*
+## 📌 Overview
 
-### 🪟 Option B: For Windows/Linux Users (NVIDIA GPU)
-For maximum performance using CUDA.
+A **Neural Radiance Field (NeRF)** builds a 3D scene from a set of ordinary 2D photos. Once you have a NeRF, though, it is hard to *edit*. Earlier text-driven editors such as Instruct-NeRF2NeRF tend to change the **whole** scene (colour shifts, blur, artifacts) when you only wanted to change **one object**.
 
-1.  **Install Dependencies**:
-    ```bash
-    pip install -r requirements.txt
-    ```
-2.  **Install DeepSpeed (Optional but Recommended)**:
-    Required for faster training on NVIDIA cards. Note: DeepSpeed is not fully supported on Windows. If training on Windows, `main.py` seamlessly falls back to the `gloo` backend.
-    ```bash
-    pip install deepspeed
-    ```
-3.  **Run the Interactive Gradio Interface**:
-    For Windows users, simply execute the included batch script to bypass execution policies, load the virtual environment, and start the local server out-of-the-box:
-    ```cmd
-    run_editor.bat
-    ```
-4.  **Run the Core Training Pipeline**:
-    The script automatically configures distributed training.
-    ```bash
-    torchrun --nproc_per_node=1 main.py --base configs/your_config.yaml --train True --name test_run
-    ```
+LIDNeRF fixes this by pairing a strong instruction-following image editor with a text-driven segmenter:
 
-## 📂 Project Structure
-- `main.py`: **Smart Entry Point** (Auto-detects CUDA vs MPS).
-- `edit_app.py`: Interactive editing application.
-- `generated_outputs/`: Store for all generated results (clean workspace).
-- `ldm/`: Core Latent Diffusion Models package.
-- `configs/`: Configuration files.
+| Component | Role |
+|---|---|
+| **[Nerfacto](https://docs.nerf.studio/nerfology/methods/nerfacto.html)** (Nerfstudio) | Builds the base 3D scene from 50–300 photos and their camera poses |
+| **[InstructDiffusion](https://github.com/cientgu/InstructDiffusion)** | Edits each rendered view from a natural-language instruction. It replaces InstructPix2Pix from IN2N |
+| **[Lang-SAM](https://github.com/luca-medeiros/lang-segment-anything)** (GroundingDINO + SAM) | Turns the text prompt into a pixel mask, so only the named object is edited |
+| **Iterative Dataset Update** (from [Instruct-NeRF2NeRF](https://instruct-nerf2nerf.github.io/)) | Swaps edited views back into the training set until the edit is consistent from every viewpoint |
 
-## 🧹 Notes on Cleanup
-This repository has been reorganized to keep the root directory clean. All intermediate outputs (images, masks) are now directed to `generated_outputs/`.
+This lets LIDNeRF make **local edits**: recolouring, adding small objects, removing objects and replacing objects.
+
+---
+
+## 🧠 How it works
+
+### Proposed methodology
+
+The inputs are a **base NeRF** (trained with Nerfacto) and a **text prompt**. The output is a **new NeRF** with the edit applied.
+
+<p align="center"><img src="docs/images/proposed_methodology.jpg" width="85%" alt="Proposed methodology"/></p>
+
+### Editing model: InstructDiffusion + Lang-SAM
+
+On its own, InstructDiffusion tends to change the *entire* image. We use Lang-SAM masks to keep **only the edited object** and paste it back over the **original background**:
+
+1. **InstructDiffusion** edits the full view from the instruction, giving the *Edited Image*.
+2. **Lang-SAM** segments the target object in the *edited* image, giving the edited foreground.
+3. **Lang-SAM** segments the same object in the *original* image, which is used to recover the untouched background.
+4. **Final image** = original background + edited foreground.
+5. The final image replaces the original view in the NeRF training set (Iterative Dataset Update), and training continues.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/editing_architecture.jpg" alt="Expanded editing model architecture"/></td>
+<td width="50%"><img src="docs/images/pipeline_visual.jpg" alt="Visual representation of the editing pipeline"/></td>
+</tr>
+<tr>
+<td align="center"><b>Expanded editing-model architecture</b></td>
+<td align="center"><b>Worked example: "Make the tents green"</b></td>
+</tr>
+</table>
+
+---
+
+## 🎥 3D scene renders (videos)
+
+These are fly-through renders of NeRF scenes we trained. Click any GIF for the full-length MP4.
+
+### Our own captures: NeRFacto reconstructions
+
+For these scenes we photographed our own labs on a smartphone from many angles. Camera poses were estimated with **Polycam / KIRI Engine**, and the scenes were trained with **Nerfacto**.
+
+<table>
+<tr>
+<td align="center"><a href="docs/videos/nerfacto_ai_lab.mp4"><img src="docs/gifs/nerfacto_ai_lab.gif" width="100%"/></a><br/><b>MPSTME AI Lab</b><br/><sub>Input: 2D photos of the AI Lab from different angles</sub></td>
+<td align="center"><a href="docs/videos/nerfacto_office.mp4"><img src="docs/gifs/nerfacto_office.gif" width="100%"/></a><br/><b>Office Site</b><br/><sub>Input: office-site capture</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/videos/nerfacto_arvr_lab_1.mp4"><img src="docs/gifs/nerfacto_arvr_lab_1.gif" width="100%"/></a><br/><b>MPSTME AR/VR Lab (view 1)</b><br/><sub>Input: 2D photos of the AR/VR Lab from different angles</sub></td>
+<td align="center"><a href="docs/videos/nerfacto_arvr_lab_2.mp4"><img src="docs/gifs/nerfacto_arvr_lab_2.gif" width="100%"/></a><br/><b>MPSTME AR/VR Lab (view 2)</b><br/><sub>Input: 2D photos of the AR/VR Lab from different angles</sub></td>
+</tr>
+</table>
+
+### Public datasets: NeRFacto and Instruct-NeRF2NeRF baselines
+
+These come from the [Instruct-NeRF2NeRF](https://instruct-nerf2nerf.github.io/) dataset. We reproduced them as a baseline before building our own editing model.
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="docs/videos/nerfacto_bear.mp4"><img src="docs/gifs/nerfacto_bear.gif" width="100%"/></a><br/><b>Bear: NeRFacto reconstruction</b></td>
+<td align="center" width="50%"><a href="docs/videos/in2n_poster.mp4"><img src="docs/gifs/in2n_poster.gif" width="100%"/></a><br/><b>Poster: Instruct-NeRF2NeRF</b></td>
+</tr>
+<tr>
+<td align="center" colspan="2"><a href="docs/videos/in2n_farm_golden_tree.mp4"><img src="docs/gifs/in2n_farm_golden_tree.gif" width="80%"/></a><br/><b>Farm:</b> Original NeRF (left) → <i>"Turn the tree golden"</i> (right)</td>
+</tr>
+<tr>
+<td align="center" colspan="2"><a href="docs/videos/in2n_campsite_snow_desert.mp4"><img src="docs/gifs/in2n_campsite_snow_desert.gif" width="80%"/></a><br/><b>Campsite:</b> <i>"Heavy snow"</i> (left) and <i>"Sahara desert"</i> (right)</td>
+</tr>
+</table>
+
+> The baseline renders above show the IN2N problem we set out to fix: a prompt about one object (*"turn the tree golden"*) recolours the **whole** scene.
+
+---
+
+## 🖼️ Inputs → Outputs
+
+### Results of our approach (InstructDiffusion + Lang-SAM)
+
+Each scene appears in its original form (input views) and after different text prompts. Only the object named in the prompt changes.
+
+<p align="center"><img src="docs/images/results_our_approach.jpg" width="90%" alt="Original NeRF vs. edited outputs"/></p>
+
+| Input | Prompt | What changes |
+|---|---|---|
+| Campsite NeRF | *"Make the tents green"* | Only the tents are recoloured; sky, grass and people are unchanged |
+| Face NeRF | *"Add sunglasses"* | Adds a small object, consistent across views |
+| Face NeRF | *"Turn the hair green"* | Local attribute edit restricted to the hair |
+
+### Object removal and editing in our own office scene
+
+<p align="center"><img src="docs/images/results_door_edits.jpg" width="75%" alt="Door scene: remove sockets, remove mirror, make door red"/></p>
+
+| Input | Prompt | Output |
+|---|---|---|
+| Office corridor | *"Remove all the sockets"* | Sockets erased, wall intact |
+| Office corridor | *"Remove the mirror from the door"* | Glass panel removed from the door |
+| Office corridor | *"Make the door red"* | Only the door is recoloured |
+
+<p align="center"><img src="docs/images/instructdiffusion_office_edits.jpg" width="75%" alt="TV wall: remove TV, remove socket, replace TV with photo frame"/></p>
+
+| Input | Prompt | Output |
+|---|---|---|
+| TV wall | *"Remove the TV"* | TV removed |
+| TV wall | *"Remove the socket"* | Socket removed |
+| TV wall | *"Replace the TV with a photo frame"* | Object replaced |
+
+### Building blocks
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/instructdiffusion_tents.jpg" alt="InstructDiffusion alone: Make the tents green"/></td>
+<td width="50%"><img src="docs/images/langsam_masks.jpg" alt="Lang-SAM mask extraction for 'Bear' and 'Tent'"/></td>
+</tr>
+<tr>
+<td align="center"><b>InstructDiffusion alone</b>: <i>"Make the tents green"</i> also tints the whole image green</td>
+<td align="center"><b>Lang-SAM</b>: text-prompted masks for <i>"Bear"</i> and <i>"Tent"</i></td>
+</tr>
+</table>
+
+Sample intermediate outputs (edited frames, Lang-SAM masks and the final composited frames) are in [`generated_outputs/`](generated_outputs/).
+
+---
+
+## 📊 Quantitative results
+
+The scores are CLIP-based, following the protocol of Instruct-NeRF2NeRF and LatentEditor:
+
+| Method | CLIP Text-Image Direction Similarity ↑ | CLIP Direction Consistency ↑ |
+|---|:---:|:---:|
+| NeRF-Art | 0.2755 | 0.9672 |
+| Control4D | 0.2503 | 0.9751 |
+| DreamEditor | 0.2604 | 0.9802 |
+| IN2N | 0.2788 | 0.9850 |
+| LatentEditor | **0.2801** | **0.9881** |
+| **LIDNeRF (Ours)** | 0.2785 | 0.9747 |
+
+On text-image direction similarity, LIDNeRF scores close to IN2N and LatentEditor. Its real advantage is **locality**: thanks to the Lang-SAM masks, edits stay on the target object, as the qualitative results above show.
+
+### Limitations
+- Results depend on the quality of InstructDiffusion's 2D edits and Lang-SAM's masks. If Lang-SAM finds no object, that view is left unedited.
+- Large changes to geometry or spatial layout are still hard, as with other 2D-diffusion-driven NeRF editors.
+- Training and editing need a capable GPU. Images around 512 px (max side) work best.
+
+---
+
+## 🛠️ Installation
+
+### 🍎 Option A: Mac (Apple Silicon)
+The code automatically detects `MPS` (Metal Performance Shaders) acceleration.
+
+```bash
+pip3 install -r requirements.txt
+```
+
+> It runs slower than on a dedicated NVIDIA GPU, but it works fully.
+
+### 🪟 Option B: Windows / Linux (NVIDIA GPU)
+
+```bash
+pip install -r requirements.txt
+```
+
+DeepSpeed is optional but recommended for faster training. It is not fully supported on Windows, where `main.py` falls back to the `gloo` backend.
+
+```bash
+pip install deepspeed
+```
+
+### Extra dependencies
+
+Lang-SAM is needed for masked edits:
+
+```bash
+pip install git+https://github.com/luca-medeiros/lang-segment-anything.git
+```
+
+Nerfstudio and Instruct-NeRF2NeRF are needed for the 3D part. See [`in2n/instruct-nerf2nerf`](in2n/instruct-nerf2nerf):
+
+```bash
+pip install nerfstudio
+```
+
+```bash
+pip install -e in2n/instruct-nerf2nerf
+```
+
+### Download the InstructDiffusion checkpoints
+
+```bash
+bash scripts/download_pretrained_instructdiffusion.sh
+```
+
+---
+
+## 🚀 Usage
+
+### 1. Build the base NeRF (Nerfacto)
+
+Capture 50–300 photos of the scene, or a video. Then process them and train:
+
+```bash
+ns-process-data images --data {RAW_IMAGES_DIR} --output-dir {PROCESSED_DATA_DIR}
+```
+
+```bash
+ns-train nerfacto --data {PROCESSED_DATA_DIR}
+```
+
+> **Tip:** Keep training images around 512 px on the long side to avoid OOM errors in the diffusion editor. Add `nerfstudio-data --downscale-factor {2,4,8}` to the end of the `ns-train` command if needed.
+
+### 2. Edit a single view (InstructDiffusion + Lang-SAM)
+
+`RP_main.py` runs the full masked-edit pipeline on one image or a folder of frames:
+
+```bash
+python RP_main.py --input path/to/frame.jpg --edit "Make the tents green" --ckpt checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt --outdir generated_outputs
+```
+
+It saves the edited-foreground mask, the original-background mask and the final composited frame.
+
+> **Note:** The final frame is written to `<outdir>/final_imgs_<seed>/`, so create that folder first, or pass `--seed`. Batch mode (`--num_imgs > 1`) currently writes to a hard-coded output path inside `RP_main.py`; edit `final_direc` before you use it.
+
+### 3. Interactive Gradio editor
+
+```bash
+python edit_app.py --ckpt checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt
+```
+
+On Windows, just run `run_editor.bat`. It activates `venv`, sets `PYTHONPATH` and launches the UI.
+
+### 4. Edit the full 3D scene
+
+Run the Iterative Dataset Update on the trained Nerfacto model:
+
+```bash
+ns-train in2n --data {PROCESSED_DATA_DIR} --load-dir {outputs/.../nerfstudio_models} --pipeline.prompt "Make the tents green"
+```
+
+> The bundled `in2n` package still calls InstructPix2Pix (`in2n/ip2p.py`). To reproduce LIDNeRF, swap in the frames edited by step 2 (InstructDiffusion + Lang-SAM) during the dataset update.
+
+### 5. Training (InstructDiffusion core)
+
+```bash
+torchrun --nproc_per_node=1 main.py --base configs/your_config.yaml --train True --name test_run
+```
+
+---
+
+## 📂 Project structure
+
+```
+├── RP_main.py              # InstructDiffusion + Lang-SAM masked editing pipeline
+├── edit_cli.py             # InstructDiffusion single-image CLI editor
+├── edit_app.py             # Gradio interactive editor
+├── main.py                 # Training entry point (auto-detects CUDA / MPS)
+├── in2n/                   # Instruct-NeRF2NeRF (Iterative Dataset Update on Nerfstudio)
+├── ldm/, stable_diffusion/ # Latent-diffusion backbone
+├── configs/                # Model / training configs
+├── notebooks/lang_sam.ipynb# Lang-SAM mask experiments
+├── generated_outputs/      # Edited frames, masks, final composites
+├── docs/                   # README media: images, GIFs, MP4 renders
+└── Textual_NeRF_Editing.pdf# Full project report
+```
+
+---
+
+## 👥 Team
+
+**Manan Shah** · **Aniruddh Kulkarni** · **Khushal Sharma**
+
+Under the guidance of **Dr. Vaishali Kulkarni**, Department of Artificial Intelligence, MPSTME, SVKM's NMIMS, Mumbai (2023–24).
+
+The full write-up is in the project report: [`Textual_NeRF_Editing.pdf`](Textual_NeRF_Editing.pdf).
+
+## 🤝 Contributing
+
+1. Fork the repo.
+2. Create a branch: `git checkout -b my-new-feature`.
+3. Commit, push, and open a Pull Request.
+
+## 📚 References
+
+- Haque et al., *Instruct-NeRF2NeRF: Editing 3D Scenes with Instructions*, ICCV 2023. [arXiv:2303.12789](https://arxiv.org/abs/2303.12789)
+- Geng et al., *InstructDiffusion: A Generalist Modeling Interface for Vision Tasks*, 2023. [arXiv:2309.03895](https://arxiv.org/abs/2309.03895)
+- Khalid et al., *LatentEditor: Text Driven Local Editing of 3D Scenes*, 2023. [arXiv:2312.09313](https://arxiv.org/abs/2312.09313)
+- Song et al., *Blending-NeRF: Text-Driven Localized Editing in Neural Radiance Fields*, ICCV 2023.
+- Tancik et al., *Nerfstudio: A Modular Framework for Neural Radiance Field Development*, SIGGRAPH 2023.
+- Medeiros, *Lang-Segment-Anything*. [GitHub](https://github.com/luca-medeiros/lang-segment-anything)
+- Mildenhall et al., *NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis*, ECCV 2020.
+
+## 📄 License
+
+See [LICENSE](LICENSE).
