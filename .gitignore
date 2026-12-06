@@ -181,3 +181,9 @@ cython_debug/
 inference_submit_sing_grefcoco.yaml
 
 .gradio/
+
+# LIDNeRF scene runs (large; keep out of git, upload renders via scripts/make_readme_media.py)
+outputs/
+renders/
+generated_outputs/scenes/
+*_lidnerf_edited/
