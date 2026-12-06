@@ -78,7 +78,7 @@ class OTMask:
                 self._panoptic_metadata = MetadataCatalog.get('coco_2017_val_panoptic_separated')
                 stuff_classes = self._panoptic_metadata.stuff_classes
             except:
-                with open('/home/intel-user1/InstructDiffusion/object_masks/_panoptic_metadata.txt', 'r') as f:
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_panoptic_metadata.txt'), 'r') as f:
                     stuff_classes = json.load(f)
 
     def _open_file(self, fname, is_label=False, is_mask=False):
@@ -297,7 +297,7 @@ class OTMask:
         return image_, mask_[0,:,:], masked_image
         
 if __name__=="__main__":
-    object_mask_loc = '/home/intel-user1/InstructDiffusion/object_masks/'
+    object_mask_loc = os.path.dirname(os.path.abspath(__file__)) + os.sep
     image_fname = object_mask_loc+'Places365_test_00000002.jpg'
     anno_seg_fname = object_mask_loc+'Places365_test_00000002_1.jpg'
     anno_json_fname = object_mask_loc+'Places365_test_00000002.json'
@@ -305,7 +305,7 @@ if __name__=="__main__":
     mask_fname = object_mask_loc+'output_mask.png'
     masked_image_fname = object_mask_loc+'output_masked_image.png'
 
-    mask_generator = OTMask(panoptic_metadata='/home/intel-user1/InstructDiffusion/object_masks/_panoptic_metadata.txt', object_mask_path='/home/intel-user1/InstructDiffusion/object_masks/')
+    mask_generator = OTMask(panoptic_metadata=object_mask_loc+'_panoptic_metadata.txt', object_mask_path=object_mask_loc)
     # print(np.array(Im.open(image_fname)).shape)
     # print(np.array(Im.open(anno_seg_fname)).shape)
     # print(anno_json_fname.shape)

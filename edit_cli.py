@@ -66,12 +66,15 @@ def initialize(args):
     model.eval().cuda()
     return model
 
-def main(model, args, seed):
-    '''parser = ArgumentParser()
+DEFAULT_CKPT = "checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt"
+
+
+def build_parser():
+    parser = ArgumentParser()
     parser.add_argument("--resolution", default=512, type=int)
     parser.add_argument("--steps", default=100, type=int)
     parser.add_argument("--config", default="configs/instruct_diffusion.yaml", type=str)
-    parser.add_argument("--ckpt", default="/home/intel-user1/checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt", type=str)
+    parser.add_argument("--ckpt", default=DEFAULT_CKPT, type=str)
     parser.add_argument("--vae-ckpt", default=None, type=str)
     parser.add_argument("--input", required=True, type=str)
     parser.add_argument("--outdir", default="logs", type=str)
@@ -79,8 +82,10 @@ def main(model, args, seed):
     parser.add_argument("--cfg-text", default=5.0, type=float)
     parser.add_argument("--cfg-image", default=1.25, type=float)
     parser.add_argument("--seed", type=int)
-    args = parser.parse_args()'''
-    
+    return parser
+
+
+def main(model, args, seed):
     model_wrap = K.external.CompVisDenoiser(model)
     model_wrap_cfg = CFGDenoiser(model_wrap)
     null_token = model.get_learned_conditioning([""])
@@ -134,4 +139,13 @@ def main(model, args, seed):
 
 
 if __name__ == "__main__":
-    main()
+    args = build_parser().parse_args()
+    if not os.path.exists(args.ckpt):
+        sys.exit(f"Checkpoint not found: {args.ckpt}\nRun: bash scripts/download_pretrained_instructdiffusion.sh")
+    seed = random.randint(0, 100000) if args.seed is None else args.seed
+    model = initialize(args)
+    edited_image = main(model, args, seed)
+    stem = os.path.splitext(os.path.basename(args.input.split("?")[0]))[0]
+    out_path = os.path.join(args.outdir, f"output_{stem}_seed{seed}.jpg")
+    edited_image.save(out_path)
+    print(f"Saved {out_path}")

@@ -238,17 +238,33 @@ ns-train nerfacto --data {PROCESSED_DATA_DIR}
 
 > **Tip:** Keep training images around 512 px on the long side to avoid OOM errors in the diffusion editor. Add `nerfstudio-data --downscale-factor {2,4,8}` to the end of the `ns-train` command if needed.
 
-### 2. Edit a single view (InstructDiffusion + Lang-SAM)
+### 2. Edit views (InstructDiffusion + Lang-SAM)
 
-`RP_main.py` runs the full masked-edit pipeline on one image or a folder of frames:
+`RP_main.py` runs the full masked-edit pipeline on one image, or on every `.jpg`/`.jpeg`/`.png` file in a folder (for example, your NeRF training frames):
 
 ```bash
-python RP_main.py --input path/to/frame.jpg --edit "Make the tents green" --ckpt checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt --outdir generated_outputs
+python RP_main.py --input path/to/frame.jpg --edit "Make the tents green" --outdir generated_outputs
 ```
 
-It saves the edited-foreground mask, the original-background mask and the final composited frame.
+```bash
+python RP_main.py --input path/to/frames/ --edit "Make the tents green" --outdir generated_outputs --seed 42
+```
 
-> **Note:** The final frame is written to `<outdir>/final_imgs_<seed>/`, so create that folder first, or pass `--seed`. Batch mode (`--num_imgs > 1`) currently writes to a hard-coded output path inside `RP_main.py`; edit `final_direc` before you use it.
+Outputs are written under `--outdir`:
+
+| Folder | Contents |
+|---|---|
+| `final_imgs_<seed>/` | Final composited frames: original background + edited object |
+| `image_masked_<seed>/` | Edited foreground (Lang-SAM mask on the InstructDiffusion output) |
+| `image_masked1_<seed>/` | Original object (Lang-SAM mask on the input) |
+
+If Lang-SAM can't find the object in a frame, that frame is kept unedited. `--ckpt` defaults to `checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt`, which is where the download script puts it.
+
+To run InstructDiffusion alone, without masks, use `edit_cli.py`:
+
+```bash
+python edit_cli.py --input path/to/frame.jpg --edit "Make the tents green" --outdir logs
+```
 
 ### 3. Interactive Gradio editor
 
