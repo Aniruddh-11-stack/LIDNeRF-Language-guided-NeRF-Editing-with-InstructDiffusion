@@ -49,6 +49,13 @@ class CFGDenoiser(nn.Module):
 
 
 def load_model_from_config(config, ckpt, vae_ckpt=None, verbose=False):
+    # The config's ckpt_path (base SD1.5 weights) only initialises training; the full
+    # InstructDiffusion checkpoint loaded below overrides every weight, so skip it here.
+    config.model.params.ckpt_path = None
+    # Sampling only uses the main weights; the EMA copy is a second full UNet that is
+    # only used during training. Skipping it saves ~3.4 GB of GPU memory, which an
+    # 8 GB laptop GPU needs to fit InstructDiffusion and Lang-SAM together.
+    config.model.params.use_ema = False
     model = instantiate_from_config(config.model)
 
     print(f"Loading model from {ckpt}")
@@ -63,7 +70,8 @@ def load_model_from_config(config, ckpt, vae_ckpt=None, verbose=False):
 def initialize(args):
     config = OmegaConf.load(args.config)
     model = load_model_from_config(config, args.ckpt, args.vae_ckpt)
-    model.eval().cuda()
+    # fp16 weights halve GPU memory again; sampling already runs under autocast.
+    model.eval().half().cuda()
     return model
 
 DEFAULT_CKPT = "checkpoints/v1-5-pruned-emaonly-adaption-task-humanalign.ckpt"
