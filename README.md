@@ -254,7 +254,7 @@ Outputs are written under `--outdir`:
 
 | Folder | Contents |
 |---|---|
-| `final_imgs_<seed>/` | Final composited frames: original background + edited object |
+| `final_imgs_<seed>/` | Final frames: edited pixels inside the object region, original pixels everywhere else |
 | `image_masked_<seed>/` | Edited foreground (Lang-SAM mask on the InstructDiffusion output) |
 | `image_masked1_<seed>/` | Original object (Lang-SAM mask on the input) |
 

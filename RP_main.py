@@ -4,7 +4,8 @@ For each input image:
   1. InstructDiffusion edits the whole image from the text instruction.
   2. Lang-SAM segments the target object in the edited image (edited foreground).
   3. Lang-SAM segments the same object in the original image.
-  4. Final image = original background + edited foreground.
+  4. Final image = edited pixels inside the object region (old or new object
+     outline), original pixels everywhere else.
 
 Outputs (all under --outdir):
   final_imgs_<seed>/<name>.jpg                 final composited frame
@@ -43,36 +44,44 @@ def rp_main(model, model_sam, seed, args, outdir, name):
     edited_image = edit_cli.main(model, args, seed)  # InstructDiffusion
     text_prompt = args.edit
     input_image = Image.open(args.input).convert("RGB")
+    if edited_image.size != input_image.size:
+        edited_image = edited_image.resize(input_image.size, Image.LANCZOS)
+    img_edit = np.array(edited_image)
+    img_orig = np.array(input_image)
 
-    # Edited foreground: segment the object in the edited image.
+    # Object in the edited image (where the new/changed object is).
     masks, boxes, phrases, logits = model_sam.predict(edited_image, text_prompt)
-    mask = _union_mask(masks)
-    if mask is None:
-        print(f"[{name}] Lang-SAM found no object in the edited image; keeping the original frame.")
-        input_image.save(final_path)
-        return final_path
-
-    img_np = np.array(edited_image)
-    image_masked = img_np.copy()
-    image_masked[np.logical_not(mask)] = 0
-    Image.fromarray(image_masked).save(os.path.join(masked_dir, f"image_masked_{name}.jpg"))
-
-    # Original object: segment the same object in the input image.
+    mask_edit = _union_mask(masks)
+    # Same object in the original image (where the old object was).
     masks1, boxes1, phrases1, logits1 = model_sam.predict(input_image, text_prompt)
-    mask1 = _union_mask(masks1)
-    if mask1 is None:
-        print(f"[{name}] Lang-SAM found no object in the original image; keeping the original frame.")
+    mask_orig = _union_mask(masks1)
+
+    if mask_edit is not None:
+        fg = np.zeros_like(img_edit)
+        fg[mask_edit] = img_edit[mask_edit]
+        Image.fromarray(fg).save(os.path.join(masked_dir, f"image_masked_{name}.jpg"))
+    if mask_orig is not None:
+        obj = np.zeros_like(img_orig)
+        obj[mask_orig] = img_orig[mask_orig]
+        Image.fromarray(obj).save(os.path.join(masked1_dir, f"image_masked1_{name}.jpg"))
+
+    if mask_edit is None and mask_orig is None:
+        print(f"[{name}] Lang-SAM found the object in neither image; keeping the original frame.")
         input_image.save(final_path)
         return final_path
 
-    img_np1 = np.array(input_image)
-    image_masked1 = img_np1.copy()
-    image_masked1[np.logical_not(mask1)] = 0
-    Image.fromarray(image_masked1).save(os.path.join(masked1_dir, f"image_masked1_{name}.jpg"))
-
-    # Final = original background + edited foreground.
-    bg = img_np1 - image_masked1
-    final_image = bg + image_masked
+    # Edit region = where the object is now OR where it used to be.
+    #  - recolour / replace: both masks overlap, the new object wins
+    #  - removal ("Remove the socket"): only the original mask exists, so the
+    #    edited (object-free) pixels fill the place where the object was
+    #  - addition ("Add sunglasses"): only the edited mask exists
+    region = np.zeros(img_orig.shape[:2], bool)
+    for m in (mask_edit, mask_orig):
+        if m is not None:
+            region |= m
+    # Select pixels instead of adding uint8 arrays (adding wraps around past 255
+    # and produced the rainbow speckle noise in earlier results).
+    final_image = np.where(region[..., None], img_edit, img_orig)
     Image.fromarray(final_image).save(final_path)
     print(f"[{name}] saved {final_path}")
     return final_path
