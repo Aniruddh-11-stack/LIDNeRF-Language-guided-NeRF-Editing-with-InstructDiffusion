@@ -173,6 +173,55 @@ On text-image direction similarity, LIDNeRF scores close to IN2N and LatentEdito
 
 ---
 
+## ⚡ Re-run on my own GPU (8 GB laptop)
+
+Our earlier edited 3D scenes had visible noise and floaters. To fix it, I re-ran the whole pipeline on my own laptop, an **NVIDIA RTX 4060 Laptop GPU with 8 GB of VRAM**, and fixed the problems I found along the way.
+
+**What caused the noise.** `RP_main.py` built each final frame by adding and subtracting `uint8` image arrays. Values past 255 wrapped around and produced rainbow pixels. Where the original object's mask was bigger than the edited one, the subtraction left black holes. Each view was damaged differently, and the NeRF rendered those differences as floaters. The final frame is now the original image, with the edited pixels copied in over the union of both Lang-SAM masks.
+
+**Making it fit and run fast on 8 GB.** Out of the box, InstructDiffusion filled the 8 GB GPU, spilled into system RAM and stalled. Three changes in `edit_cli.py` fixed that:
+
+| Change | Why it helps |
+|---|---|
+| Skip the base SD 1.5 `ckpt_path` | Those weights are only used to start training, and the InstructDiffusion checkpoint replaces all of them |
+| Don't build the EMA copy of the UNet | Sampling never uses it. This frees about 3.4 GB |
+| Load the model in fp16 | Halves memory again. Sampling already ran under autocast |
+
+InstructDiffusion and Lang-SAM now fit together in one process on 8 GB.
+
+**GPU config**
+
+| | |
+|---|---|
+| Laptop | Lenovo LOQ 15 (82YA) |
+| GPU | NVIDIA GeForce RTX 4060 Laptop GPU (Ada Lovelace, compute capability 8.9) |
+| VRAM | 8 GB GDDR6 |
+| GPU power | Up to 140 W max TGP; the editing run drew about 80–100 W |
+| CPU | Intel Core i7-13620H (13th gen) |
+| System RAM | 16 GB |
+| OS | Windows 11 |
+| NVIDIA driver | 610.62 |
+| PyTorch / CUDA | PyTorch 2.1.2 with CUDA 11.8, Python 3.10 |
+| 3D training | Nerfstudio 1.0.3 (Nerfacto) |
+
+**Re-run details**
+
+| | |
+|---|---|
+| Scene | Campsite, 174 frames at 576×384 |
+| Instruction | *"Make the tents green"*, seed 42, 100 diffusion steps |
+| Editing speed | About 75–85 s per frame, about 4 hours for all 174 frames |
+| Resuming | A stopped batch picks up where it left off; `--overwrite` forces a re-edit |
+| Mask checking | [`mask_viewer.html`](mask_viewer.html) shows each frame's original, both Lang-SAM masks and the final composite |
+| Nerfacto retraining | 30,000 steps in about 2 h 15 min (0.23–0.37 s per step), about 5.4 GB VRAM with the viewer open |
+| Fly-through render | 624 frames at 568×383 in about 57 min (about 5.5 s per frame), encoded to a 20.8 s MP4 at 30 fps |
+
+**Windows notes**
+- Windows paths are limited to 260 characters. If a mask or checkpoint fails to save with "cannot be opened", use a short `--outdir`, or pass `--timestamp <short>` and `--relative-model-dir <short>` to `ns-train`.
+- If training stalls with the GPU memory full and power draw low, render the viewer in smaller chunks with `--pipeline.model.eval-num-rays-per-chunk 8192`.
+
+---
+
 ## 🛠️ Installation
 
 ### 🍎 Option A: Mac (Apple Silicon)
