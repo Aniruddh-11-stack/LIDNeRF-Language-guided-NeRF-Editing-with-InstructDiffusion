@@ -216,6 +216,20 @@ InstructDiffusion and Lang-SAM now fit together in one process on 8 GB.
 | Nerfacto retraining | 30,000 steps in about 2 h 15 min (0.23–0.37 s per step), about 5.4 GB VRAM with the viewer open |
 | Fly-through render | 624 frames at 568×383 in about 57 min (about 5.5 s per frame), encoded to a 20.8 s MP4 at 30 fps |
 
+**How each frame is edited.** Lang-SAM masks the tents in the original frame and in InstructDiffusion's edit, and the edited pixels are copied over the union of both masks:
+
+<p align="center"><img src="docs/images/campsite_green_mask_steps.jpg" width="95%" alt="Original frame, Lang-SAM mask on the original tents, Lang-SAM mask on the edited tents, and the final composite for frames 1, 74 and 109"/></p>
+
+**All 174 edited training frames.** Frames marked in red kept the original image because Lang-SAM found no tent in them:
+
+<p align="center"><img src="docs/images/campsite_green_all_174.jpg" width="95%" alt="Grid of all 174 edited Campsite frames with green tents"/></p>
+
+**The retrained 3D scene.** Nerfacto trained on the 174 edited frames, rendered along a path through the training cameras. Click the GIF for the full-quality MP4:
+
+<p align="center"><a href="docs/videos/campsite_green_flythrough.mp4"><img src="docs/gifs/campsite_green_flythrough.gif" width="70%" alt="Fly-through of the retrained Campsite NeRF with green tents"/></a></p>
+
+The background stays clean from every angle, with no rainbow pixels or black holes. A few tents keep red edges in close-up views, where Lang-SAM masked only the front tent or found nothing. A short mask prompt such as "tent" instead of the full instruction should fix those.
+
 **Windows notes**
 - Windows paths are limited to 260 characters. If a mask or checkpoint fails to save with "cannot be opened", use a short `--outdir`, or pass `--timestamp <short>` and `--relative-model-dir <short>` to `ns-train`.
 - If training stalls with the GPU memory full and power draw low, render the viewer in smaller chunks with `--pipeline.model.eval-num-rays-per-chunk 8192`.
