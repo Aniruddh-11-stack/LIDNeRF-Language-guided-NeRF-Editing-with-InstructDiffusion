@@ -56,7 +56,8 @@ def load_model_from_config(config, ckpt, vae_ckpt=None, verbose=False):
     # only used during training. Skipping it saves ~3.4 GB of GPU memory, which an
     # 8 GB laptop GPU needs to fit InstructDiffusion and Lang-SAM together.
     config.model.params.use_ema = False
-    model = instantiate_from_config(config.model)
+    # fp16 before loading the checkpoint, to halve the peak in system RAM too.
+    model = instantiate_from_config(config.model).half()
 
     print(f"Loading model from {ckpt}")
     pl_sd = torch.load(ckpt, map_location="cpu")
@@ -89,6 +90,9 @@ def build_parser():
     parser.add_argument("--edit", required=True, type=str)
     parser.add_argument("--cfg-text", default=5.0, type=float)
     parser.add_argument("--cfg-image", default=1.25, type=float)
+    parser.add_argument("--strength", default=1.0, type=float,
+                        help="1.0 starts from pure noise; lower values (e.g. 0.8) start from the noised input image, "
+                             "which keeps the object's shape and pose closer to the input.")
     parser.add_argument("--seed", type=int)
     return parser
 
@@ -116,7 +120,8 @@ def main(model, args, seed):
         cond["c_crossattn"] = [model.get_learned_conditioning([args.edit])]
         input_image = 2 * torch.tensor(np.array(input_image)).float() / 255 - 1
         input_image = rearrange(input_image, "h w c -> 1 c h w").to(next(model.parameters()).device)
-        cond["c_concat"] = [model.encode_first_stage(input_image).mode()]
+        posterior = model.encode_first_stage(input_image)
+        cond["c_concat"] = [posterior.mode()]
 
         uncond = {}
         uncond["c_crossattn"] = [null_token]
@@ -132,7 +137,12 @@ def main(model, args, seed):
         }
         
         torch.manual_seed(seed)
-        z = torch.randn_like(cond["c_concat"][0]) * sigmas[0]
+        noise = torch.randn_like(cond["c_concat"][0])
+        if args.strength < 1.0:
+            sigmas = sigmas[int(round((1.0 - args.strength) * args.steps)):]
+            z = posterior.mode() * model.scale_factor + noise * sigmas[0]
+        else:
+            z = noise * sigmas[0]
         z = K.sampling.sample_euler_ancestral(model_wrap_cfg, z, sigmas, extra_args=extra_args)
         x = model.decode_first_stage(z)
         x = torch.clamp((x + 1.0) / 2.0, min=0.0, max=1.0)

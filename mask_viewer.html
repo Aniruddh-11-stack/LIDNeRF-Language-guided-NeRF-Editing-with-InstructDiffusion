@@ -12,7 +12,7 @@
   .bar { flex: 1; min-width: 160px; height: 8px; background: #333; border-radius: 4px; overflow: hidden; }
   .bar > div { height: 100%; background: #3fbf5f; width: 0; transition: width .4s; }
   label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
-  .heads, .row { display: grid; grid-template-columns: 70px repeat(4, 1fr); gap: 6px; padding: 0 16px; }
+  .heads, .row { display: grid; grid-template-columns: 84px repeat(5, 1fr); gap: 6px; padding: 0 16px; }
   .heads { padding-top: 10px; color: #999; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   .row { padding-top: 6px; padding-bottom: 6px; border-bottom: 1px solid #222; align-items: center; }
   .row img { width: 100%; display: block; border-radius: 3px; background: #000; cursor: zoom-in; }
@@ -33,7 +33,7 @@
   <label><input type="checkbox" id="newest" checked> newest first</label>
   <label><input type="checkbox" id="doneOnly" checked> finished only</label>
 </header>
-<div class="heads"><span>frame</span><span>original</span><span>mask: original tents</span><span>mask: edited tents</span><span>final composite</span></div>
+<div class="heads"><span>frame</span><span>original</span><span>raw edit</span><span>mask: original</span><span>mask: edited</span><span>final composite</span></div>
 <div id="rows"></div>
 <div id="zoom"><img alt=""></div>
 <script>
@@ -45,37 +45,44 @@
 //   out     RP_main.py --outdir                (default generated_outputs)
 //   seed    RP_main.py --seed                  (default 42)
 //   n       number of frames frame_00001..N    (default 174)
+//   frames  only these frames, e.g. 1,17,33    (default all N)
+//   labels  row labels when out is a comma list of several runs to compare
 //   title   heading text
 const q = new URLSearchParams(location.search);
 const IMAGES = q.get("images") || "data/campsite-small/images";
-const OUT = q.get("out") || "generated_outputs";
+const OUTS = (q.get("out") || "generated_outputs").split(",");
+const LABELS = (q.get("labels") || "").split("|");
 const SEED = q.get("seed") || "42";
-const N = parseInt(q.get("n") || "174", 10);
-document.getElementById("title").textContent = q.get("title") || `${OUT} · seed ${SEED}`;
+const FRAMES = q.get("frames") ? q.get("frames").split(",").map(Number)
+  : Array.from({ length: parseInt(q.get("n") || "174", 10) }, (_, i) => i + 1);
+// One job per (run, frame), in the order RP_main.py works through them.
+const JOBS = OUTS.flatMap((out, r) => FRAMES.map(n => ({ out, n, label: LABELS[r] || "" })));
+document.getElementById("title").textContent = q.get("title") || `${OUTS.join(", ")} · seed ${SEED}`;
 const pad = n => String(n).padStart(5, "0");
-const paths = n => ({
+const paths = ({ out, n }) => ({
   orig:  `${IMAGES}/frame_${pad(n)}.jpg`,
-  m1:    `${OUT}/image_masked1_${SEED}/image_masked1_frame_${pad(n)}.jpg`,
-  m:     `${OUT}/image_masked_${SEED}/image_masked_frame_${pad(n)}.jpg`,
-  final: `${OUT}/final_imgs_${SEED}/frame_${pad(n)}.jpg`,
+  edit:  `${out}/edited_${SEED}/frame_${pad(n)}.png`,
+  m1:    `${out}/image_masked1_${SEED}/image_masked1_frame_${pad(n)}.jpg`,
+  m:     `${out}/image_masked_${SEED}/image_masked_frame_${pad(n)}.jpg`,
+  final: `${out}/final_imgs_${SEED}/frame_${pad(n)}.jpg`,
 });
 const exists = url => fetch(url, { method: "HEAD", cache: "no-store" }).then(r => r.ok).catch(() => false);
-const state = {};  // n -> {final, m1, m}
+const state = JOBS.map(() => ({}));  // per job: {edit, m1, m, final}
 
 async function poll() {
-  // Only re-check frames that are not finished yet.
-  const todo = [];
-  for (let n = 1; n <= N; n++) if (!state[n]?.final) todo.push(n);
-  for (let i = 0; i < todo.length; i += 12) {
-    await Promise.all(todo.slice(i, i + 12).map(async n => {
-      const p = paths(n);
-      const final = await exists(p.final);
-      if (!final) { state[n] = { final: false }; return; }
-      const [m1, m] = await Promise.all([exists(p.m1), exists(p.m)]);
-      state[n] = { final, m1, m, t: Date.now() };
-    }));
-    // Stop scanning once we hit a run of unfinished frames (batch goes in order).
-    if (todo.slice(i, i + 12).every(n => !state[n].final) && i > 0) break;
+  // Edits come first, then masks, each in order: stop after a batch with nothing new.
+  for (const key of ["final", "edit"]) {
+    const todo = JOBS.map((_, i) => i).filter(i => !state[i].final && !state[i][key]);
+    for (let k = 0; k < todo.length; k += 12) {
+      const part = todo.slice(k, k + 12);
+      await Promise.all(part.map(async i => {
+        const p = paths(JOBS[i]);
+        if (!await exists(p[key])) return;
+        if (key === "final") [state[i].edit, state[i].m1, state[i].m] = await Promise.all([p.edit, p.m1, p.m].map(exists));
+        state[i][key] = true;
+      }));
+      if (part.every(i => !state[i][key])) break;
+    }
   }
   render();
 }
@@ -84,24 +91,27 @@ function cell(src, ok, emptyText) {
   return ok ? `<img loading="lazy" src="${src}">` : `<div class="empty">${emptyText}</div>`;
 }
 
+let shown = "";
 function render() {
-  const done = Object.entries(state).filter(([, s]) => s.final).map(([n]) => +n);
-  document.getElementById("count").textContent = `${done.length} / ${N} frames`;
-  document.getElementById("fill").style.width = `${100 * done.length / N}%`;
-  let list = document.getElementById("doneOnly").checked ? done : Array.from({ length: N }, (_, i) => i + 1);
-  list.sort((a, b) => a - b);
+  const N = JOBS.length, all = JOBS.map((_, i) => i);
+  const done = all.filter(i => state[i].final).length, edited = all.filter(i => state[i].edit || state[i].final).length;
+  document.getElementById("count").textContent = `edited ${edited} / ${N} · masked ${done} / ${N}`;
+  document.getElementById("fill").style.width = `${50 * (edited + done) / N}%`;
+  const list = document.getElementById("doneOnly").checked ? all.filter(i => state[i].edit || state[i].final) : all;
   if (document.getElementById("newest").checked) list.reverse();
-  document.getElementById("rows").innerHTML = list.map(n => {
-    const s = state[n] || {}, p = paths(n);
-    const kept = s.final && !(s.m1 && s.m);
+  const html = list.map(i => {
+    const s = state[i], p = paths(JOBS[i]), wait = s.final ? "none" : "pending";
+    const note = s.final && !(s.m1 && s.m) ? "object not found – original kept" : "";
     return `<div class="row">
-      <div class="tag">${n}${kept ? "<small>no tents found – original kept</small>" : ""}</div>
+      <div class="tag">${JOBS[i].n}${JOBS[i].label ? `<small>${JOBS[i].label}</small>` : ""}${note ? `<small>${note}</small>` : ""}</div>
       ${cell(p.orig, true)}
-      ${cell(p.m1, s.m1, s.final ? "none" : "pending")}
-      ${cell(p.m, s.m, s.final ? "none" : "pending")}
+      ${cell(p.edit, s.edit, s.final ? "not saved" : "pending")}
+      ${cell(p.m1, s.m1, wait)}
+      ${cell(p.m, s.m, wait)}
       ${cell(p.final, s.final, "pending")}
     </div>`;
   }).join("");
+  if (html !== shown) document.getElementById("rows").innerHTML = shown = html;  // no flicker when nothing changed
 }
 
 document.getElementById("rows").addEventListener("click", e => {

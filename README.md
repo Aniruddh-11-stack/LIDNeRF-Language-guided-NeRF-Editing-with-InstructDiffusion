@@ -6,7 +6,7 @@
 
 You type *"Make the tents green"* or *"Add sunglasses"*, and LIDNeRF edits the reconstructed 3D scene. Only the object you named changes. The rest of the scene stays as it was.
 
-[Pipeline](#-how-it-works) · [3D renders](#-3d-scene-renders-videos) · [Inputs → Outputs](#-inputs--outputs) · [Results](#-quantitative-results) · [Installation](#-installation) · [Usage](#-usage) · [Report (PDF)](Textual_NeRF_Editing.pdf)
+[Pipeline](#-how-it-works) · [3D renders](#-3d-scene-renders-videos) · [Golden bear](#-golden-bear-a-second-scene-on-my-own-gpu) · [Inputs → Outputs](#-inputs--outputs) · [Results](#-quantitative-results) · [Installation](#-installation) · [Usage](#-usage) · [Report (PDF)](Textual_NeRF_Editing.pdf)
 
 <img src="docs/images/results_our_approach.jpg" width="90%" alt="LIDNeRF results: original NeRF vs. 'Make the tents green', 'Add sunglasses', 'Turn the hair green'"/>
 
@@ -187,13 +187,13 @@ Our earlier edited 3D scenes had visible noise and floaters. To fix it, I re-ran
 | Don't build the EMA copy of the UNet | Sampling never uses it. This frees about 3.4 GB |
 | Load the model in fp16 | Halves memory again. Sampling already ran under autocast |
 
-InstructDiffusion and Lang-SAM now fit together in one process on 8 GB.
+`RP_main.py` now also runs the two models one after the other (all edits first, then all masks), so they never share the GPU. Loading both at once could still spill into system RAM.
 
 **GPU config**
 
 | | |
 |---|---|
-| Laptop | Lenovo LOQ 15 (82YA) |
+| Laptop | Lenovo Legion Slim 5 (16IRH8, 82YA) |
 | GPU | NVIDIA GeForce RTX 4060 Laptop GPU (Ada Lovelace, compute capability 8.9) |
 | VRAM | 8 GB GDDR6 |
 | GPU power | Up to 140 W max TGP; the editing run drew about 80–100 W |
@@ -228,11 +228,69 @@ InstructDiffusion and Lang-SAM now fit together in one process on 8 GB.
 
 <p align="center"><a href="docs/videos/campsite_green_flythrough.mp4"><img src="docs/gifs/campsite_green_flythrough.gif" width="70%" alt="Fly-through of the retrained Campsite NeRF with green tents"/></a></p>
 
-The background stays clean from every angle, with no rainbow pixels or black holes. A few tents keep red edges in close-up views, where Lang-SAM masked only the front tent or found nothing. A short mask prompt such as "tent" instead of the full instruction should fix those.
+The background stays clean from every angle, with no rainbow pixels or black holes. A few tents keep red edges in close-up views, where Lang-SAM masked only the front tent or found nothing. That run used the full instruction as the mask prompt. `RP_main.py` now has `--mask-prompt` for a short object name such as "tent", which should help with those.
 
 **Windows notes**
 - Windows paths are limited to 260 characters. If a mask or checkpoint fails to save with "cannot be opened", use a short `--outdir`, or pass `--timestamp <short>` and `--relative-model-dir <short>` to `ns-train`.
 - If training stalls with the GPU memory full and power draw low, render the viewer in smaller chunks with `--pipeline.model.eval-num-rays-per-chunk 8192`.
+
+---
+
+## 🐻 Golden bear: a second scene on my own GPU
+
+The bear statue from the public [Instruct-NeRF2NeRF](https://instruct-nerf2nerf.github.io/) dataset, turned gold and retrained in 3D on the same RTX 4060 laptop. The camera follows one level circle that loops. Click the GIF for the full-quality MP4:
+
+<p align="center"><a href="docs/videos/bear_gold_orbit.mp4"><img src="docs/gifs/bear_gold_orbit.gif" width="75%" alt="Looping circular render of the golden bear 3D scene"/></a></p>
+
+**Lang-SAM masks for all 96 photos.** The prompt was just "bear", and Lang-SAM found it in every photo. These are the masks on InstructDiffusion's edits, before colour matching:
+
+<p align="center"><img src="docs/images/bear_gold_langsam_all_96.jpg" width="95%" alt="Lang-SAM cut-outs of the golden bear from all 96 photos"/></p>
+
+**How each photo is edited:**
+
+<p align="center"><img src="docs/images/bear_gold_mask_steps.jpg" width="95%" alt="Original photo, gold tint, InstructDiffusion edit, Lang-SAM mask and final image for photos 17, 35, 60 and 73"/></p>
+
+1. **Lang-SAM** finds the bear, and [`scripts/pretint.py`](scripts/pretint.py) tints it gold.
+2. **InstructDiffusion** edits the tinted photo with *"Make the statue shiny polished gold"* at `--strength 0.6`.
+3. **Lang-SAM** masks the bear again, and the edit is pasted over the original background.
+4. [`scripts/harmonize.py`](scripts/harmonize.py) matches the gold to the same shade in every photo.
+
+> **Why the tint?** Most of the gold colour comes from steps 1 and 4, not from InstructDiffusion alone. Without the tint, InstructDiffusion drew a different statue in each view (a human face from the front, faceted shapes from behind), and a NeRF can't turn those into one object.
+
+**All 96 final training photos:**
+
+<p align="center"><img src="docs/images/bear_gold_all_96.jpg" width="95%" alt="Grid of all 96 final golden bear training photos"/></p>
+
+| | |
+|---|---|
+| Photos | 96 at 994×738 |
+| Edit settings | seed 42, 100 diffusion steps, text CFG 5, image CFG 1.5, strength 0.6 |
+| Editing and masking | About 13 s per edit and 4 s per mask, about 30 min in total |
+| Nerfacto training | 30,000 steps in about 2 h 10 min |
+| Circular render | 288 frames at 960×540, about 15–21 s per frame, encoded to a 12 s MP4 at 24 fps |
+
+The finish is a warm satin gold rather than a mirror shine. The pale patch on the bear's side is sunlight in the original photos.
+
+<details>
+<summary><b>Commands to reproduce it</b></summary>
+
+```bash
+python scripts/pretint.py --input data/bear/images --mask-prompt bear --output data/bear_tint
+python RP_main.py --input data/bear_tint --edit "Make the statue shiny polished gold" --mask-prompt bear --strength 0.6 --cfg-text 5 --cfg-image 1.5 --seed 42 --outdir out/b
+python scripts/harmonize.py --run out/b --seed 42 --reference data/bear_tint --output data/bear_gold/images
+cp data/bear/transforms.json data/bear_gold/
+```
+
+Then, in the Nerfstudio environment:
+
+```bash
+ns-train nerfacto --data data/bear_gold --experiment-name bear_gold --timestamp g1 --relative-model-dir m --max-num-iterations 30000 --pipeline.model.eval-num-rays-per-chunk 8192 nerfstudio-data
+python scripts/orbit_path.py --data data/bear_gold --output bear_orbit.json --radius-scale 1.05 --raise-aim -0.045
+ns-render camera-path --load-config outputs/bear_gold/nerfacto/g1/config.yml --camera-path-filename bear_orbit.json --output-path renders/bear --output-format images
+ffmpeg -framerate 24 -i renders/bear/%05d.jpg -c:v libx264 -crf 20 -pix_fmt yuv420p bear_gold_orbit.mp4
+```
+
+</details>
 
 ---
 
@@ -313,10 +371,16 @@ python RP_main.py --input path/to/frame.jpg --edit "Make the tents green" --outd
 python RP_main.py --input path/to/frames/ --edit "Make the tents green" --outdir generated_outputs --seed 42
 ```
 
+Two optional flags help when the result isn't right:
+
+- `--mask-prompt bear` gives Lang-SAM a short object name instead of the whole instruction.
+- `--strength 0.6` starts from the input photo instead of pure noise, so the object keeps its shape (default `1.0`).
+
 Outputs are written under `--outdir`:
 
 | Folder | Contents |
 |---|---|
+| `edited_<seed>/` | Raw InstructDiffusion edits, reused if a stopped run is resumed |
 | `final_imgs_<seed>/` | Final composited frames: original background + edited object |
 | `image_masked_<seed>/` | Edited foreground (Lang-SAM mask on the InstructDiffusion output) |
 | `image_masked1_<seed>/` | Original object (Lang-SAM mask on the input) |
@@ -359,6 +423,9 @@ torchrun --nproc_per_node=1 main.py --base configs/your_config.yaml --train True
 
 ```
 ├── RP_main.py              # InstructDiffusion + Lang-SAM masked editing pipeline
+├── scripts/pretint.py      # Tints the object before editing, so all views agree
+├── scripts/harmonize.py    # Matches the edited object's colour across views
+├── scripts/orbit_path.py   # Circular camera path for ns-render
 ├── edit_cli.py             # InstructDiffusion single-image CLI editor
 ├── edit_app.py             # Gradio interactive editor
 ├── main.py                 # Training entry point (auto-detects CUDA / MPS)
